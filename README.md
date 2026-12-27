@@ -205,7 +205,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - Chrome 中复制后约 0.5~0.7 秒截图：屏幕右侧出现绿色 “+1” 胶囊，随后上浮淡出；未申请额外权限，不抢焦点、不拦截触摸。
   - 菜单“复制检测诊断”显示“系统授权：已开启 · 服务状态：运行中”，记录 Chrome 的 `VIEW_CLICKED`、`SYSTEM_PREVIEW`、`入队 SYSTEM_PREVIEW`、`探针 poll35 -> STORED`、`动效 显示 +1` 等条目，不含剪贴板正文。
   - 权限仍未新增 `SYSTEM_ALERT_WINDOW`；+1 窗口来自无障碍服务。
-- Release 包（签名版 v1.2.1）：由内置更新从生产 release v1.2.0 实际覆盖升级到 v1.2.1（同一签名、数据保留）；生产索引返回 versionCode 4；剪贴板采集、连续点击、按天分组、多选合并、切换应用不回录等流程在 v1.2.0/v1.2.1 上均通过；`logcat -s ClipHistory:D` 无输出。
+- Release 包（签名版 v1.2.2）：安装后验证“复制检测已开启”状态与 Chrome 复制后的 “+1” 悬浮动效正常；v1.2.1 的 release 包已由内置更新从生产 release v1.2.0 实际覆盖升级到 v1.2.1（同一签名、数据保留），验证了生产镜像下载、SHA-256/包名/版本校验与系统安装器全流程；剪贴板采集、连续点击、按天分组、多选合并、切换应用不回录等流程均通过；`logcat -s ClipHistory:D` 无输出。
 - APK 检查：`apksigner verify` 通过（APK Signature Scheme v2）；`aapt2 dump permissions` 仅包含 `INTERNET`、`REQUEST_INSTALL_PACKAGES` 与 AndroidX 签名级权限。
 
 未在实体手机和厂商定制系统上逐一验证；Android 10–14 的兼容路径已按官方行为与公开项目实现（复制提示、选区消失、应用切换补读），但仅在 API 35 上做了本轮真机级测试。
