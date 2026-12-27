@@ -33,8 +33,8 @@ object UpdateRepository {
 
     /** 更新索引的候选地址：优先国内加速镜像，GitHub Raw 作为兜底。 */
     private val INDEX_URLS = listOf(
-        "https://ghfast.top/https://raw.githubusercontent.com/our16/clip-history/main/index.json",
         "https://gh-proxy.com/https://raw.githubusercontent.com/our16/clip-history/main/index.json",
+        "https://ghfast.top/https://raw.githubusercontent.com/our16/clip-history/main/index.json",
         "https://cdn.jsdelivr.net/gh/our16/clip-history@main/index.json",
         "https://raw.githubusercontent.com/our16/clip-history/main/index.json",
     )

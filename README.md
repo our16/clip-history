@@ -19,7 +19,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 也可以把 APK 传到手机后直接点击安装（自签名安装包需要允许“安装未知应用”）。已安装 1.0.0 / 1.1.0 的设备可直接覆盖升级，历史记录与无障碍授权保留。
 
-- SHA-256：`b8d870155c694f5a6ac9cf4be0802ccec7092dd0dd0acbd7b2883213673d3327`
+- SHA-256：`754f3a14432f71d4c2f94e28ad848205871255916fdf325659a9e092d6c4181d`
 - 签名证书 SHA-256：`1C:BF:C3:B8:B1:97:B3:8A:78:B5:A2:37:68:6D:C7:53:0F:AA:82:4D:6F:2A:E6:48:52:B9:2B:0B:A4:85:BF:3C`
 
 首次打开后：
@@ -35,11 +35,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 - 右上角菜单 → **检查更新**；另外应用每次启动/打开后最多每 24 小时自动检查一次，没有更新或断网时保持静默。
 - 更新索引 `index.json` 位于仓库根目录，应用按以下顺序尝试，命中即用：
-  1. `https://ghfast.top/https://raw.githubusercontent.com/our16/clip-history/main/index.json`
-  2. `https://gh-proxy.com/https://raw.githubusercontent.com/our16/clip-history/main/index.json`
+  1. `https://gh-proxy.com/https://raw.githubusercontent.com/our16/clip-history/main/index.json`
+  2. `https://ghfast.top/https://raw.githubusercontent.com/our16/clip-history/main/index.json`
   3. `https://cdn.jsdelivr.net/gh/our16/clip-history@main/index.json`
   4. `https://raw.githubusercontent.com/our16/clip-history/main/index.json`
-- `index.json` 的 `latest.apk.urls` 同时列出下载地址：ghfast、gh-proxy、ghproxy.net 三个加速镜像优先，GitHub Releases 直链兜底。
+- `index.json` 的 `latest.apk.urls` 同时列出下载地址：gh-proxy、ghfast、ghproxy.net 三个加速镜像优先，GitHub Releases 直链兜底。
 - 下载完成后校验文件大小、SHA-256、APK 包名与 `versionCode`，再通过 FileProvider 交给系统安装器；首次使用需允许剪迹“安装未知应用”。
 - 更新检查只发送普通 HTTP 请求（`User-Agent: ClipHistory/版本号`），不携带任何剪贴板历史、账号或设备标识。
 
@@ -147,7 +147,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
 - **敏感内容**：来源应用若在 `ClipDescription.extras` 标记 `android.content.extra.IS_SENSITIVE`，直接跳过不记录。
 - **去重**：相同文本再次复制只更新 `created_at` 并移到最前，不产生重复行；SHA-256 建索引查找，再逐字符比对防哈希碰撞。
 - **内置更新**（`update/UpdateRepository`、`update/UpdateIndexParser`、`update/UpdateInstaller`）：`UpdateIndexParser` 解析 `schema/latest/versionCode/versionName/minSdk/notes/apk{name,size,sha256,urls}` 并拒绝缺字段、非法 SHA-256、空 URL 列表；`fetchLatest()` 依次尝试候选索引地址（release 仅 https），`download()` 依次尝试 `apk.urls`，下载时边写边算 SHA-256，失败自动切换下一个镜像；`validateApk()` 用 `PackageManager.getPackageArchiveInfo` 校验包名、`versionCode` 与索引一致且高于当前版本；`UpdateInstaller` 通过 `FileProvider(cacheDir/updates)` 授权给系统安装器，未允许“安装未知应用”时跳转 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`。自动检查成功后记录 `last_check`，24 小时内不重复联网。
-- **index.json**：仓库根目录 `index.json` 的 `latest` 指向当前 release；发新版时更新 `versionCode/versionName/notes/apk.name/size/sha256/urls` 即可，旧版应用无需改动即可发现更新。国内镜像顺序：索引 ghfast → gh-proxy → jsDelivr → GitHub Raw；APK ghfast → gh-proxy → ghproxy.net → GitHub Releases 直链。
+- **index.json**：仓库根目录 `index.json` 的 `latest` 指向当前 release；发新版时更新 `versionCode/versionName/notes/apk.name/size/sha256/urls` 即可，旧版应用无需改动即可发现更新。国内镜像顺序：索引 gh-proxy → ghfast → jsDelivr → GitHub Raw；APK gh-proxy → ghfast → ghproxy.net → GitHub Releases 直链。
 
 ## 实测记录（Android 15 / API 35 模拟器）
 
@@ -164,7 +164,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - 无复制字样的 3 个按钮以约 300ms 间隔连点：第 1 次靠系统预览、后 2 次靠“最近 10 秒点击补漏”`RECENT_TAP`，3/3 全部捕获（A/B/C）。
   - 极限测试：0 主机延迟连点约 70ms 间隔时，设备层只上报 4 个 click，探针按顺序读到了后续 3 个内容（较早的一份已被系统剪贴板覆盖）；因此两次点击间隔低于约 0.1 秒时仍可能少记较早条目，已在帮助与“已知限制”中说明。
 - 内置更新（v1.2.0）：
-  - 主机侧验证镜像：`ghfast.top`、`gh-proxy.com`、`cdn.jsdelivr.net`、`ghproxy.net` 均可访问索引/APK（APK Range 请求返回 206）；当前网络直连 `raw.githubusercontent.com` 超时，因此放在候选索引最后兜底，`github.com` 直链放在 APK 地址最后兜底。
+  - 主机侧验证镜像：`gh-proxy.com`（首选）、`ghfast.top`、`cdn.jsdelivr.net`、`ghproxy.net` 均可访问索引/APK；实测当天 ghfast 偶发 301→503，失败时应用会自动尝试下一个镜像（APK Range 请求返回 206）；当前网络直连 `raw.githubusercontent.com` 超时，因此放在候选索引最后兜底，`github.com` 直链放在 APK 地址最后兜底。
   - 调试构建 v1.2.0（versionCode 3）配合本地 mock 索引（versionCode 4 / `1.2.1-test`）：首次启动自动检查并弹出“发现新版本”对话框；点“立即更新”显示进度，下载完成后 SHA-256、大小、包名、versionCode 校验通过并进入“准备安装”；点“安装”调起系统安装器（首次需要“安装未知应用”权限），确认 “Update” 后系统提示 “App installed.”，`dumpsys package` 显示 versionCode 4 / versionName `1.2.1-test`。
   - 本地 mock 使用 `adb reverse tcp:8765 tcp:8765` 经 `127.0.0.1` 下载；模拟器用户态网络直连 `10.0.2.2` 传输 8.9MB HTTP 时被提前截断，下载器正确报错并保留“重试”，生产环境使用 HTTPS 镜像。
 - 列表功能：多关键词搜索、长按进入多选、全选/取消全选、删除选中、清空全部、帮助弹窗、深色主题均正常。
