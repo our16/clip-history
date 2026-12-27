@@ -21,7 +21,8 @@ import java.security.MessageDigest
 /**
  * 更新检查与下载。
  *
- * - 更新索引 `index.json` 托管在仓库 main 分支；依次尝试国内可访问的加速镜像，最后才直连 GitHub Raw。
+ * - 更新索引 `index.json` 托管在仓库 main 分支；同时查询 gh-proxy、ghfast、jsDelivr 等国内加速镜像，
+ *   取 `versionCode` 最高的有效索引，避免某个 CDN 缓存旧文件导致错过更新；镜像都失败时才直连 GitHub Raw。
  * - `index.json` 里为每个 APK 列出国外/国内下载地址；下载时逐个尝试，并校验文件大小与 SHA-256。
  * - 只有更新流程会访问网络，不上传任何剪贴板历史或设备标识。
  */
@@ -30,12 +31,18 @@ object UpdateRepository {
     private const val MAX_INDEX_BYTES = 256 * 1024
     private const val CONNECT_TIMEOUT_MS = 6_000
     private const val READ_TIMEOUT_MS = 12_000
+    private const val INDEX_CONNECT_TIMEOUT_MS = 4_000
+    private const val INDEX_READ_TIMEOUT_MS = 7_000
 
-    /** 更新索引的候选地址：优先国内加速镜像，GitHub Raw 作为兜底。 */
-    private val INDEX_URLS = listOf(
+    /** 国内加速镜像：依次查询并取版本号最高者。 */
+    private val MIRROR_INDEX_URLS = listOf(
         "https://gh-proxy.com/https://raw.githubusercontent.com/our16/clip-history/main/index.json",
         "https://ghfast.top/https://raw.githubusercontent.com/our16/clip-history/main/index.json",
         "https://cdn.jsdelivr.net/gh/our16/clip-history@main/index.json",
+    )
+
+    /** 所有镜像都不可用时才尝试的 GitHub Raw 直连。 */
+    private val FALLBACK_INDEX_URLS = listOf(
         "https://raw.githubusercontent.com/our16/clip-history/main/index.json",
     )
 
@@ -44,43 +51,64 @@ object UpdateRepository {
         if (BuildConfig.DEBUG && BuildConfig.DEBUG_UPDATE_INDEX_URL.isNotBlank()) {
             add(BuildConfig.DEBUG_UPDATE_INDEX_URL)
         }
-        addAll(INDEX_URLS)
+        addAll(MIRROR_INDEX_URLS)
+        addAll(FALLBACK_INDEX_URLS)
     }
 
     suspend fun fetchLatest(): Result<UpdateInfo> = withContext(Dispatchers.IO) {
+        // debug 包存在本地 mock 索引时，以它为准，方便端到端验证。
+        if (BuildConfig.DEBUG && BuildConfig.DEBUG_UPDATE_INDEX_URL.isNotBlank()) {
+            val local = fetchIndex(BuildConfig.DEBUG_UPDATE_INDEX_URL)
+            local.getOrNull()?.let { return@withContext Result.success(it) }
+        }
+
+        var best: UpdateInfo? = null
         var lastError: String? = null
-        for (rawUrl in candidateIndexUrls()) {
-            currentCoroutineContext().ensureActive()
-            val url = normalizeUrl(rawUrl) ?: continue
-            val conn = try {
-                open(url)
-            } catch (e: Exception) {
-                lastError = e.message
-                continue
-            }
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    lastError = "HTTP $code"
-                    continue
-                }
-                val body = conn.inputStream.use { readLimited(it, MAX_INDEX_BYTES) }
-                val info = try {
-                    UpdateIndexParser.parse(body)
-                } catch (e: Exception) {
-                    lastError = e.message ?: "索引格式错误"
-                    continue
-                }
-                return@withContext Result.success(info)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e.message ?: "网络错误"
-            } finally {
-                runCatching { conn.disconnect() }
+
+        suspend fun collect(urls: List<String>) {
+            for (url in urls) {
+                currentCoroutineContext().ensureActive()
+                fetchIndex(url)
+                    .onSuccess { info ->
+                        val current = best
+                        if (current == null || info.versionCode > current.versionCode) best = info
+                    }
+                    .onFailure { lastError = it.message }
             }
         }
-        Result.failure(IOException(lastError ?: "无法连接更新服务器"))
+
+        collect(MIRROR_INDEX_URLS)
+        if (best == null) collect(FALLBACK_INDEX_URLS)
+
+        best?.let { Result.success(it) }
+            ?: Result.failure(IOException(lastError ?: "无法连接更新服务器"))
+    }
+
+    private fun fetchIndex(rawUrl: String): Result<UpdateInfo> {
+        val url = normalizeUrl(rawUrl) ?: return Result.failure(IOException("更新地址无效"))
+        val conn = try {
+            open(withCacheBust(url), INDEX_CONNECT_TIMEOUT_MS, INDEX_READ_TIMEOUT_MS)
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                Result.failure(IOException("HTTP $code"))
+            } else {
+                val body = conn.inputStream.use { readLimited(it, MAX_INDEX_BYTES) }
+                Result.success(UpdateIndexParser.parse(body))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    private fun withCacheBust(url: String): String {
+        if (BuildConfig.DEBUG && url == BuildConfig.DEBUG_UPDATE_INDEX_URL) return url
+        return url + (if ('?' in url) "&" else "?") + "ts=" + System.currentTimeMillis()
     }
 
     /**
@@ -191,11 +219,15 @@ object UpdateRepository {
         return url.takeIf { allowed }
     }
 
-    private fun open(url: String): HttpURLConnection {
+    private fun open(
+        url: String,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+    ): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
-        conn.connectTimeout = CONNECT_TIMEOUT_MS
-        conn.readTimeout = READ_TIMEOUT_MS
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
         conn.instanceFollowRedirects = true
         conn.useCaches = false
         conn.setRequestProperty("Accept", "*/*")
