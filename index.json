@@ -2,25 +2,25 @@
   "schema": 1,
   "updatedAt": "2026-12-27",
   "latest": {
-    "versionCode": 3,
-    "versionName": "1.2.0",
+    "versionCode": 4,
+    "versionName": "1.2.1",
     "minSdk": 26,
     "publishedAt": "2026-12-27",
     "notes": [
-      "修复连续快速点击复制时只记录最新一条的问题：每次点击单独排队读取",
-      "新增内置检查更新：自动尝试 GitHub 与 ghfast / gh-proxy / jsDelivr 国内加速镜像",
-      "更新包下载后校验 SHA-256、包名与版本号，再交由系统安装器安装",
-      "仅更新检查联网；剪贴板历史仍只保存在本机，3 天自动清除"
+      "优化微信小程序等 WebView 场景的连续复制：长按后点击按明确的复制候选处理并等待剪贴板更新",
+      "“已复制 / 内容已复制”提示与系统剪贴板预览不再被弱信号或补漏信号压制，支持应用自定义提示窗口",
+      "重复的预览/提示探针读到旧内容时立即让位，减少对后续点击的阻塞",
+      "连续点击与延迟复制回归通过：带复制字样 5 连点 5/5，延迟 250ms 的无标签 3 连点 3/3"
     ],
     "apk": {
-      "name": "ClipHistory-v1.2.0.apk",
+      "name": "ClipHistory-v1.2.1.apk",
       "size": 6587852,
-      "sha256": "e89ca7edfb9c86469cbeb8514b31d785378237e739890b85a673103530d56783",
+      "sha256": "e69db95754d4b25e3312025e7646b835a6d2de38926dc31700cf2295ae8ed5a8",
       "urls": [
-        "https://gh-proxy.com/https://github.com/our16/clip-history/releases/download/v1.2.0/ClipHistory-v1.2.0.apk",
-        "https://ghfast.top/https://github.com/our16/clip-history/releases/download/v1.2.0/ClipHistory-v1.2.0.apk",
-        "https://ghproxy.net/https://github.com/our16/clip-history/releases/download/v1.2.0/ClipHistory-v1.2.0.apk",
-        "https://github.com/our16/clip-history/releases/download/v1.2.0/ClipHistory-v1.2.0.apk"
+        "https://gh-proxy.com/https://github.com/our16/clip-history/releases/download/v1.2.1/ClipHistory-v1.2.1.apk",
+        "https://ghfast.top/https://github.com/our16/clip-history/releases/download/v1.2.1/ClipHistory-v1.2.1.apk",
+        "https://ghproxy.net/https://github.com/our16/clip-history/releases/download/v1.2.1/ClipHistory-v1.2.1.apk",
+        "https://github.com/our16/clip-history/releases/download/v1.2.1/ClipHistory-v1.2.1.apk"
       ]
     }
   }

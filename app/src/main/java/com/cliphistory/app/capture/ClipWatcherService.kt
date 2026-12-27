@@ -215,9 +215,13 @@ class ClipWatcherService : AccessibilityService() {
                 requestCapture(T_CLICK_COPY, source = source)
             }
             now - lastLongClickAt in 0L..LONG_CLICK_WINDOW_MS -> {
-                // 长按菜单里的“复制”往往只有图标、没有文字，长按后的第一次点击也读一次。
+                // 长按后的第一次点击通常是菜单里的“复制/拷贝”。微信小程序、WebView 的菜单项往往拿不到文字标签，
+                // 这里按明确的复制候选处理：入队后等待剪贴板更新，而不是读一次旧内容就结束。
                 lastLongClickAt = 0L
-                requestCapture(T_LONG_CLICK, source = source, passive = true)
+                requestCapture(T_LONG_CLICK, source = source)
+            }
+            looksLikeCopiedMessage(label) -> {
+                requestCapture(T_COPIED_TOAST, source = source)
             }
             now - lastExplicitAt < RECENT_COPY_WINDOW_MS &&
                 event.className?.toString() != "android.widget.EditText" -> {
@@ -228,13 +232,17 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     private fun onCopiedMessage(event: AccessibilityEvent, pkg: String) {
-        val text = event.text.joinToString(" ").lowercase()
-        if (text.isBlank()) return
-        val copied = COPIED_HINTS.any { text.contains(it) }
-        val pasted = PASTE_HINTS.any { text.contains(it) }
-        if (copied && !pasted) {
+        val text = event.text.joinToString(" ") + " " + (event.contentDescription?.toString() ?: "")
+        if (looksLikeCopiedMessage(text)) {
             requestCapture(T_COPIED_TOAST, source = if (pkg == SYSTEMUI) currentApp else pkg)
         }
+    }
+
+    /** “已复制 / 复制成功 / 内容已复制 / Copied”等提示文字。限制长度，避免把整页正文误判成提示。 */
+    private fun looksLikeCopiedMessage(raw: String): Boolean {
+        val text = raw.trim().lowercase()
+        if (text.isEmpty() || text.length > 100) return false
+        return COPIED_HINTS.any { text.contains(it) } && PASTE_HINTS.none { text.contains(it) }
     }
 
     private fun onWindowStateChanged(event: AccessibilityEvent, pkg: String) {
@@ -245,6 +253,12 @@ class ClipWatcherService : AccessibilityService() {
             return
         }
         if (isInputMethod(pkg) || !isLaunchable(pkg)) return
+
+        // 有些应用（例如微信里的小程序）复制后不弹系统剪贴板预览，而是在自己的窗口里显示“已复制/内容已复制”。
+        val message = event.text.joinToString(" ") + " " + (event.contentDescription?.toString() ?: "")
+        if (looksLikeCopiedMessage(message)) {
+            requestCapture(T_COPIED_TOAST, source = pkg)
+        }
 
         val left = currentApp
         if (pkg != left) {
@@ -312,11 +326,11 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     private fun collectLabel(node: AccessibilityNodeInfo, depth: Int, sb: StringBuilder, visited: IntArray) {
-        if (sb.length > 80 || visited[0]++ > 12) return
+        if (sb.length > 80 || visited[0]++ > 20) return
         node.text?.let { sb.append(it).append(' ') }
         node.contentDescription?.let { sb.append(it).append(' ') }
-        if (depth >= 2) return
-        for (i in 0 until minOf(node.childCount, 6)) {
+        if (depth >= 3) return
+        for (i in 0 until minOf(node.childCount, 8)) {
             node.getChild(i)?.let { collectLabel(it, depth + 1, sb, visited) }
         }
     }
@@ -373,11 +387,12 @@ class ClipWatcherService : AccessibilityService() {
     // ---------------- 复制信号队列与焦点探针 ----------------
 
     private fun isPassive(trigger: String): Boolean =
-        trigger == T_APP_SWITCH || trigger == T_UNLOCK || trigger == T_SERVICE_START || trigger == T_LONG_CLICK
+        trigger == T_APP_SWITCH || trigger == T_UNLOCK || trigger == T_SERVICE_START
 
     private fun isStrong(trigger: String): Boolean = trigger == T_CLICK_COPY
 
-    private fun isWeak(trigger: String): Boolean = trigger == T_RECENT_TAP || trigger == T_SELECTION_END
+    private fun isWeak(trigger: String): Boolean =
+        trigger == T_RECENT_TAP || trigger == T_SELECTION_END || trigger == T_LONG_CLICK
 
     private fun isSupplementary(trigger: String): Boolean =
         trigger == T_SYSTEM_PREVIEW || trigger == T_COPIED_TOAST
@@ -446,12 +461,19 @@ class ClipWatcherService : AccessibilityService() {
     /** 只合并“同一次复制”的重复信号；两次真实的复制点击永远不会被合并。 */
     private fun isDuplicateExplicitSignal(trigger: String, now: Long): Boolean {
         val last = lastAcceptedHint ?: return false
+        // 补漏信号（切应用/解锁等）只读一次、可能读到旧内容，绝不能反过来压制真正的复制信号。
+        if (last.passive) return false
         val age = now - last.createdAt
         if (age < 0L || age > 600L) return false
         return when {
-            isSupplementary(trigger) ->
-                if (isSupplementary(last.trigger)) age < COALESCE_SUPP_MS
-                else age <= SUPPRESS_SUPP_AFTER_EXPLICIT_MS
+            isSupplementary(trigger) -> when {
+                // 预览/提示紧跟“复制”点击时，是同一次复制，点击探针会读到最新内容。
+                isStrong(last.trigger) -> age <= SUPPRESS_SUPP_AFTER_EXPLICIT_MS
+                // 两条预览/提示挨得很近时合并。
+                isSupplementary(last.trigger) -> age < COALESCE_SUPP_MS
+                // 弱信号（长按后点击、补漏点击）可能读到旧内容，不能压制之后真正出现的系统预览/“已复制”提示。
+                else -> false
+            }
 
             isWeak(trigger) -> isWeak(last.trigger) && age < COALESCE_WEAK_MS
             isStrong(trigger) -> isStrong(last.trigger) && age < COALESCE_STRONG_MS
@@ -547,9 +569,10 @@ class ClipWatcherService : AccessibilityService() {
                 ClipboardAccess.Outcome.NOT_READABLE -> if (last) finish()
                 ClipboardAccess.Outcome.NO_CHANGE -> {
                     // 剪贴板还是旧内容：
-                    // - 补漏信号，或队列里还有下一次点击 → 立即结束，让后续点击尽快读取；
-                    // - 队列已空且是明确的复制信号 → 等到超时，给写入较慢的应用留时间。
-                    if (last || hint.passive || hintQueue.isNotEmpty()) finish()
+                    // - 补漏信号、系统预览/“已复制”提示（剪贴板此时已写完，读到旧内容说明是重复信号），
+                    //   或队列里还有下一次点击 → 立即结束，让后续点击尽快读取；
+                    // - 队列已空且是明确的点击信号 → 等到超时，给写入较慢的应用留时间。
+                    if (last || hint.passive || isSupplementary(hint.trigger) || hintQueue.isNotEmpty()) finish()
                 }
                 else -> finish()
             }
