@@ -122,6 +122,16 @@ class ClipWatcherService : AccessibilityService() {
     private var lastAppClickAt = 0L
     private var lastAppClickPkg: String? = null
 
+    /** 最近一次本服务读取剪贴板的时刻；用于忽略随后系统弹出的“剪迹正在访问剪贴板”隐私 Toast，避免自我触发循环。 */
+    private var lastOwnClipboardReadAt = 0L
+
+    private val homePackages: Set<String> by lazy {
+        runCatching {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
     /** 最近一个前台用户应用（不含系统界面、输入法和本应用）。 */
     private var currentApp: String? = null
     private val launchableCache = HashMap<String, Boolean>()
@@ -255,18 +265,34 @@ class ClipWatcherService : AccessibilityService() {
     private fun onCopiedMessage(event: AccessibilityEvent, pkg: String) {
         val now = SystemClock.uptimeMillis()
         val text = event.text.joinToString(" ") + " " + (event.contentDescription?.toString() ?: "")
+        // 系统在每次读取剪贴板后会弹“剪迹正在访问剪贴板 / 剪迹 pasted from your clipboard”，
+        // 这是本服务自己造成的隐私提示，绝不能反过来当成新的复制信号（否则会形成读取→Toast→再读取的循环）。
+        if (isOwnClipboardAccessToast(text)) return
         if (looksLikeCopiedMessage(text)) {
             requestCapture(T_COPIED_TOAST, source = if (pkg == SYSTEMUI) currentApp else pkg)
             return
         }
         // 荣耀 MagicOS / 部分系统复制后的提示是 pkg=android 的 Toast，文字不一定包含“已复制”；
-        // 只要它紧跟普通应用内的一次点击（≤1.5 秒），就作为一次复制候选去读取剪贴板。
+        // 只要它紧跟普通应用内的一次点击（≤1.5 秒）、不是本服务刚读取剪贴板后的隐私提示、且不是桌面点击，才作为复制候选。
         val cls = event.className?.toString().orEmpty()
         val systemToast = (pkg == "android" || pkg == SYSTEMUI) &&
             (cls.contains("Toast", ignoreCase = true) || cls.contains("Notification", ignoreCase = true))
-        if (systemToast && now - lastAppClickAt in 0L..1500L) {
-            requestCapture(T_COPIED_TOAST, source = lastAppClickPkg ?: currentApp)
+        val recentAppClick = now - lastAppClickAt in 0L..1500L
+        val clickPkg = lastAppClickPkg
+        val clickedHome = clickPkg == null || clickPkg in homePackages
+        val justReadByUs = now - lastOwnClipboardReadAt in 0L..800L
+        if (systemToast && recentAppClick && !clickedHome && !justReadByUs) {
+            requestCapture(T_COPIED_TOAST, source = clickPkg ?: currentApp)
         }
+    }
+
+    private fun isOwnClipboardAccessToast(raw: String): Boolean {
+        val text = raw.trim().lowercase()
+        if (text.isEmpty()) return false
+        return text.contains("正在访问剪贴板") ||
+            text.contains("访问剪贴板") ||
+            text.contains("pasted from your clipboard") ||
+            (text.contains("剪迹") && (text.contains("剪贴板") || text.contains("clipboard")))
     }
 
     /** “已复制 / 复制成功 / 内容已复制 / Copied”等提示文字。限制长度，避免把整页正文误判成提示。 */
@@ -578,6 +604,7 @@ class ClipWatcherService : AccessibilityService() {
 
     private fun performCapture(hint: CaptureHint, onDone: () -> Unit) {
         // 本应用正好在前台时可以直接读；读不到说明当前没有焦点，再启用 1 像素探针。
+        lastOwnClipboardReadAt = SystemClock.uptimeMillis()
         val direct = ClipboardAccess.capture(this, hint.source)
         if (direct != ClipboardAccess.Outcome.NOT_READABLE) {
             if (BuildConfig.DEBUG) Log.d(TAG, "capture ${hint.trigger} direct -> $direct")
@@ -633,6 +660,7 @@ class ClipWatcherService : AccessibilityService() {
 
         fun attempt(stage: String, last: Boolean) {
             if (done) return
+            lastOwnClipboardReadAt = SystemClock.uptimeMillis()
             val outcome = ClipboardAccess.capture(this@ClipWatcherService, hint.source)
             if (BuildConfig.DEBUG) Log.d(TAG, "probe ${hint.trigger} $stage -> $outcome")
             CaptureDiag.add("探针", "${hint.trigger} $stage -> $outcome")

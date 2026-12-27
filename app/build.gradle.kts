@@ -14,9 +14,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// 默认版本号；本地验证更新流程时可用 -PappVersionCode=7 -PappVersionName=1.2.4-test 临时覆盖。
-val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 6
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.2.3"
+// 默认版本号；本地验证更新流程时可用 -PappVersionCode=8 -PappVersionName=1.2.5-test 临时覆盖。
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 7
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.2.4"
 
 android {
     namespace = "com.cliphistory.app"

@@ -1,27 +1,26 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-27",
+  "updatedAt": "2026-12-28",
   "latest": {
-    "versionCode": 6,
-    "versionName": "1.2.3",
+    "versionCode": 7,
+    "versionName": "1.2.4",
     "minSdk": 26,
-    "publishedAt": "2026-12-27",
+    "publishedAt": "2026-12-28",
     "notes": [
-      "根据荣耀 MagicOS + 微信小程序真机诊断日志修复漏记：复制后系统预览可能是 systemui/android 的 RelativeLayout/FrameLayout 空窗口，提示也可能是 pkg=android 的系统 Toast",
-      "新增 SYSTEM_OVERLAY：应用内点击后 900ms 内出现的 systemui/android 小窗按复制预览候选处理并等待剪贴板更新",
-      "新增系统 Toast 候选：应用内点击后 1.5s 内出现的系统 Toast 会触发一次剪贴板读取",
-      "诊断记录对点击/通知/播报附带至多 30 字界面文案（不记录剪贴板正文与窗口正文），便于继续定位不标准的复制路径",
-      "保留 +1 悬浮动效、授权状态真实检测、复制检测诊断、内置更新与微信/WebView 连续复制加固"
+      "修复 v1.2.3 的反馈噪声：本应用读取剪贴板后系统弹出的“剪迹正在访问剪贴板 / pasted from your clipboard”隐私提示，不再被误当成复制信号再次触发读取",
+      "系统 Toast 复制候选仅在上一次点击来自非桌面应用时生效，避免桌面/悬浮窗图标点击后把系统隐私提示当成复制",
+      "保留 v1.2.3 对荣耀 MagicOS 非标准剪贴板浮层（SYSTEM_OVERLAY）与系统 Toast 的识别，以及 +1 动效、诊断与内置更新",
+      "提示：若一次复制没有出现 +1，请清空诊断后在微信小程序里分别复制 3 条不同内容、每条等待约 1 秒，再复制诊断信息反馈"
     ],
     "apk": {
-      "name": "ClipHistory-v1.2.3.apk",
+      "name": "ClipHistory-v1.2.4.apk",
       "size": 6604260,
-      "sha256": "edd6702b0a6306b0bf630b20a673cce510935326af8bf99fc36610bbf51e2407",
+      "sha256": "f5966a99e4b0320a635f59c8485e5314e7577f7d6bc4f832539e88f6e7185e4e",
       "urls": [
-        "https://gh-proxy.com/https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk",
-        "https://ghfast.top/https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk",
-        "https://ghproxy.net/https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk",
-        "https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk"
+        "https://gh-proxy.com/https://github.com/our16/clip-history/releases/download/v1.2.4/ClipHistory-v1.2.4.apk",
+        "https://ghfast.top/https://github.com/our16/clip-history/releases/download/v1.2.4/ClipHistory-v1.2.4.apk",
+        "https://ghproxy.net/https://github.com/our16/clip-history/releases/download/v1.2.4/ClipHistory-v1.2.4.apk",
+        "https://github.com/our16/clip-history/releases/download/v1.2.4/ClipHistory-v1.2.4.apk"
       ]
     }
   }

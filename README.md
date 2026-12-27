@@ -4,22 +4,22 @@
 
 - 应用名：**剪迹**
 - 包名：`com.cliphistory.app`
-- 版本：`1.2.3`（versionCode 6：根据荣耀 MagicOS + 微信小程序真机诊断日志修复漏记）
-- 安装包：GitHub Releases [v1.2.3](https://github.com/our16/clip-history/releases/tag/v1.2.3) 附件 `ClipHistory-v1.2.3.apk`（6.60 MB，已签名 release 包）；本地工作区也保留在 `dist/ClipHistory-v1.2.3.apk`
+- 版本：`1.2.4`（versionCode 7：修复系统剪贴板隐私 Toast 被误当成复制信号的反馈噪声）
+- 安装包：GitHub Releases [v1.2.4](https://github.com/our16/clip-history/releases/tag/v1.2.4) 附件 `ClipHistory-v1.2.4.apk`（6.60 MB，已签名 release 包）；本地工作区也保留在 `dist/ClipHistory-v1.2.4.apk`
 - 最低系统：Android 8.0（API 26）；目标 API 36；已在 Android 15（API 35）模拟器上完整实测
 
 ## 安装
 
-从 [Releases](https://github.com/our16/clip-history/releases/latest) 下载 `ClipHistory-v1.2.3.apk` 后传到手机安装；或自行构建后：
+从 [Releases](https://github.com/our16/clip-history/releases/latest) 下载 `ClipHistory-v1.2.4.apk` 后传到手机安装；或自行构建后：
 
 ```bash
 ./gradlew :app:assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-也可以把 APK 传到手机后直接点击安装（自签名安装包需要允许“安装未知应用”）。已安装 1.0.0 / 1.1.0 / 1.2.0 / 1.2.1 / 1.2.2 的设备可直接覆盖升级，历史记录保留；覆盖安装/应用内更新后 Android 可能会关闭无障碍服务，需要重新开启一次「剪迹 · 复制检测」。
+也可以把 APK 传到手机后直接点击安装（自签名安装包需要允许“安装未知应用”）。已安装 1.0.0 / 1.1.0 / 1.2.0 / 1.2.1 / 1.2.2 / 1.2.3 的设备可直接覆盖升级，历史记录保留；覆盖安装/应用内更新后 Android 可能会关闭无障碍服务，需要重新开启一次「剪迹 · 复制检测」。
 
-- SHA-256：`edd6702b0a6306b0bf630b20a673cce510935326af8bf99fc36610bbf51e2407`
+- SHA-256：`f5966a99e4b0320a635f59c8485e5314e7577f7d6bc4f832539e88f6e7185e4e`
 - 签名证书 SHA-256：`1C:BF:C3:B8:B1:97:B3:8A:78:B5:A2:37:68:6D:C7:53:0F:AA:82:4D:6F:2A:E6:48:52:B9:2B:0B:A4:85:BF:3C`
 
 首次打开后：
@@ -152,7 +152,8 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - 去重规则只合并同一次复制：辅助提示紧跟强点击（≤250ms）或另一条辅助提示（<140ms）时合并；**补漏信号（切应用/解锁）与弱信号绝不压制后续的预览/“已复制”提示**，避免“先读了一次旧内容，真正的复制提示又被当成重复”导致漏记（微信小程序复制常见此路径）。
   - 若队列里还有下一次点击，或当前是补漏/预览/提示信号，第一次读到旧内容就立即结束探针，不阻塞后面的信号；只有队列为空且是明确的点击/长按/补漏点击时，才等待到超时以兼容异步写入剪贴板的应用（实测 250ms 延迟仍可捕获）。
   - `clickLabel` 向下查找 3 层、最多 20 个节点，尽量从 WebView/XWeb 的按钮子树里找出“复制”文字。
-  - **MagicOS / 非标准系统提示兼容**：`onViewClicked` 记录最近一次普通应用点击（`lastAppClickAt/Pkg`）；`onWindowStateChanged` 中，若 `systemui` / `android` 的 `FrameLayout`、`RelativeLayout`、`LinearLayout`（文字条数 ≤2）出现在应用点击后 900ms 内，则作为 `SYSTEM_OVERLAY` 弱候选入队；`onCopiedMessage` 中，若系统 Toast 出现在应用点击后 1.5s 内，即使文字不在“已复制”词表内也作为 `COPIED_TOAST` 候选。两者都不会在剪贴板尚未变化时误记，最坏情况只多一次读取。
+  - **MagicOS / 非标准系统提示兼容**：`onViewClicked` 记录最近一次普通应用点击（`lastAppClickAt/Pkg`）；`onWindowStateChanged` 中，若 `systemui` / `android` 的 `FrameLayout`、`RelativeLayout`、`LinearLayout`（文字条数 ≤2）出现在应用点击后 900ms 内，则作为 `SYSTEM_OVERLAY` 弱候选入队；`onCopiedMessage` 中，若系统 Toast 出现在非桌面应用点击后 1.5s 内，即使文字不在“已复制”词表内也作为 `COPIED_TOAST` 候选。
+  - **忽略本应用自己的剪贴板隐私 Toast**：每次探针读取后系统会弹“剪迹正在访问剪贴板 / 剪迹 pasted from your clipboard”。`onCopiedMessage` 用文案匹配（`正在访问剪贴板`、`pasted from your clipboard`、含“剪迹+剪贴板”）与 `lastOwnClipboardReadAt`（读取后 800ms 内）双重过滤，并把来自桌面/负一屏（`homePackages`）的点击排除在系统 Toast 候选之外，避免“读取 → 隐私 Toast → 再读取”的循环与错误来源。
 - **按天分组**（`DayGroups`）：`HistoryApp` 用 `LocalDate` 按设备时区把当前筛选结果分组，日期倒序、组内按 `createdAt`/`id` 倒序；`stickyHeader` 显示“今天 / 昨天 / M月d日 周X / yyyy年M月d日 周X”和当天条数；卡片内时间改为 `HH:mm`，避免与分组标题重复。`now` 每 30 秒刷新，跨过午夜后“今天/昨天”标签会自动重算；搜索、多选、合并预览均作用于同一份分组结果。
 - **+1 悬浮动效**（`ClipWatcherService.showPlusOne`）：仅在 `ClipboardAccess.capture()` 返回 `STORED` 时触发（直接读取与探针两条路径都会调用）；用 `TYPE_ACCESSIBILITY_OVERLAY` 的 `TextView` 胶囊 + `ValueAnimator` 做入场（0.15）/保持/上浮淡出（0.78~1.0），总时长 1.2 秒；动画结束或服务断开时移除窗口；重复触发会取消旧动画并在同一窗口上重播。
 - **真实授权状态与诊断**（`AccessibilityUtil.captureState`、`CaptureDiag`）：`captureState` 同时检查系统 `ENABLED_ACCESSIBILITY_SERVICES` 与 `ClipWatcherService.instance`，返回 `OFF / ON / STALE`；ViewModel 在 `onResume` 做 450ms 与 1750ms 延迟复查，并在每 30 秒定时任务中刷新，避免服务刚被系统拉起时误报。`CaptureDiag` 只保存事件元数据与读取结果（最多 240 条；点击/通知/播报事件附带 ≤30 字文案，`WINDOW_STATE_CHANGED` 不记录文字），供“复制检测诊断”弹窗展示和复制反馈。
@@ -202,6 +203,10 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - 单条点击复制同样不新增记录。
 - 未开启无障碍时打开应用：直接读取当前剪贴板，补记在 Chrome 中复制的内容。
 - 3 天保留：修改 SQLite 注入 4 天前、3 天零 5 分钟前的记录，重新打开后自动删除；71 小时前的记录保留并显示“剩 59 分钟”。
+- 第二次真机诊断日志（v1.2.3，荣耀 MagicOS + 微信小程序 → v1.2.4）：
+  - 日志 23:57:47 显示：微信小程序内复制时发出 `ANNOUNCEMENT pkg=com.tencent.mm raw="复制成功"` → v1.2.3 正确入队 `COPIED_TOAST` → `探针 poll35 -> STORED`（23:57:47.965）→ `动效 显示 +1`（23:57:47.988）；说明这条路径已经被记录，该份日志中只有这一组“复制成功”播报（47.858 与 47.924 是同一次复制的重复播报）。
+  - 同时发现 v1.2.3 的新噪声：探针读取后系统弹出 `NOTIFICATION_STATE_CHANGED pkg=android cls=Toast raw="“剪迹”正在访问剪贴板"`，因之前有一次桌面悬浮窗图标点击而被系统 Toast 候选误判为新的复制信号（`入队 COPIED_TOAST src=com.hihonor.android.launcher`），随后 `直接 -> NO_CHANGE`。这不会写入错误记录，但可能形成读取→隐私 Toast→再读取的循环并干扰连点。
+  - v1.2.4：忽略包含“正在访问剪贴板 / pasted from your clipboard / 剪迹+剪贴板”的 Toast；读取后 800ms 内的系统 Toast 不作为复制信号；桌面/负一屏点击不作为系统 Toast 候选来源。16 个单元测试通过。
 - 真机诊断日志分析（荣耀 MagicOS + 微信小程序 → v1.2.3）：
   - 用户 v1.2.2 诊断日志显示：第一次复制 `VIEW_CLICKED com.tencent.mm` 后出现 `systemui FrameLayout text=1`，被 `SYSTEM_PREVIEW` 正常捕获并显示 +1；之后复制点击 `VIEW_CLICKED com.tencent.mm cls=RelativeLayout` 后，系统只给出 `WINDOW_STATE_CHANGED systemui cls=RelativeLayout text=0`、`pkg=android cls=FrameLayout text=0` 与 `NOTIFICATION_STATE_CHANGED pkg=android cls=Toast text=1`，原逻辑既不认为它是剪贴板预览（不是 FrameLayout+内容文字），Toast 文案也不在“已复制”词表内，因此没有任何信号入队；只有切换应用触发 `APP_SWITCH` 才读到当前剪贴板，表现为“多次复制只剩最新一条”。
   - v1.2.3 新增 `SYSTEM_OVERLAY`（应用点击后 900ms 内 systemui/android 小窗口）与系统 Toast 候选（应用点击后 1.5s 内），并对点击/通知/播报记录 ≤30 字文案；模拟器回归：无标签 3 连点 3/3、带复制字样 5 连点 5/5 仍通过。荣耀真机微信路径需用户安装 v1.2.3 后确认。
@@ -210,7 +215,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - Chrome 中复制后约 0.5~0.7 秒截图：屏幕右侧出现绿色 “+1” 胶囊，随后上浮淡出；未申请额外权限，不抢焦点、不拦截触摸。
   - 菜单“复制检测诊断”显示“系统授权：已开启 · 服务状态：运行中”，记录 Chrome 的 `VIEW_CLICKED`、`SYSTEM_PREVIEW`、`入队 SYSTEM_PREVIEW`、`探针 poll35 -> STORED`、`动效 显示 +1` 等条目，不含剪贴板正文。
   - 权限仍未新增 `SYSTEM_ALERT_WINDOW`；+1 窗口来自无障碍服务。
-- Release 包（签名版 v1.2.3）：安装后验证 Chrome 复制检测与 “+1” 悬浮动效正常；v1.2.2 的 release 包验证了“+1”与授权状态显示，v1.2.1 的 release 包已由内置更新从生产 release v1.2.0 实际覆盖升级到 v1.2.1（同一签名、数据保留），验证了生产镜像下载、SHA-256/包名/版本校验与系统安装器全流程；剪贴板采集、连续点击、按天分组、多选合并、切换应用不回录等流程均通过；`logcat -s ClipHistory:D` 无输出。
+- Release 包（签名版 v1.2.4）：构建与单元测试通过；v1.2.3 的 release 包已验证 Chrome 复制检测与 “+1” 悬浮动效正常；v1.2.2 的 release 包验证了“+1”与授权状态显示，v1.2.1 的 release 包已由内置更新从生产 release v1.2.0 实际覆盖升级到 v1.2.1（同一签名、数据保留），验证了生产镜像下载、SHA-256/包名/版本校验与系统安装器全流程；剪贴板采集、连续点击、按天分组、多选合并、切换应用不回录等流程均通过；`logcat -s ClipHistory:D` 无输出。
 - APK 检查：`apksigner verify` 通过（APK Signature Scheme v2）；`aapt2 dump permissions` 仅包含 `INTERNET`、`REQUEST_INSTALL_PACKAGES` 与 AndroidX 签名级权限。
 
 未在实体手机和厂商定制系统上逐一验证；Android 10–14 的兼容路径已按官方行为与公开项目实现（复制提示、选区消失、应用切换补读），但仅在 API 35 上做了本轮真机级测试。
@@ -232,7 +237,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
 # 输出：app/build/outputs/apk/release/app-release.apk
 
 # 本地验证更新流程时临时改版本号（debug 包会优先读取模拟器本地 mock 索引）
-./gradlew :app:assembleDebug -PappVersionCode=7 -PappVersionName=1.2.4-test
+./gradlew :app:assembleDebug -PappVersionCode=8 -PappVersionName=1.2.5-test
 ```
 
 - `local.properties` 写入本机 `sdk.dir`（已在仓库中配置为 `C:\Android\Sdk`，不要提交到版本库）。
