@@ -14,6 +14,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 默认版本号；本地验证更新流程时可用 -PappVersionCode=4 -PappVersionName=1.2.1-test 临时覆盖。
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 3
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.2.0"
+
 android {
     namespace = "com.cliphistory.app"
     compileSdk = 36
@@ -23,8 +27,8 @@ android {
         applicationId = "com.cliphistory.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     signingConfigs {
@@ -39,9 +43,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 仅 debug 包使用本机模拟器上的更新索引做端到端验证；release 包走 GitHub / 国内加速镜像。
+            buildConfigField("String", "DEBUG_UPDATE_INDEX_URL", "\"http://10.0.2.2:8765/update/index.json\"")
+        }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
+            buildConfigField("String", "DEBUG_UPDATE_INDEX_URL", "\"\"")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
@@ -77,4 +86,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

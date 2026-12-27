@@ -2,15 +2,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        本应用不申请任何网络、存储、悬浮窗或通知权限。
+        剪贴板历史完全保存在本机；不申请存储、悬浮窗或通知权限。
+        INTERNET 只用于检查更新与下载更新包；REQUEST_INSTALL_PACKAGES 只用于安装经过校验的更新包。
         后台复制检测只依赖用户在系统设置中手动开启的无障碍服务。
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- 只用于把复制来源的包名解析成应用名称，不读取其他应用数据 -->
+    <!-- 只用于把复制来源的包名解析成应用名称，以及调起系统安装器 -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
         </intent>
     </queries>
 
@@ -49,6 +56,17 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <!-- 只把 cacheDir/updates 下校验通过的更新包临时共享给系统安装器 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
 
     </application>
 

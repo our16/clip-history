@@ -44,10 +44,18 @@ class ClipWatcherService : AccessibilityService() {
         private const val TAG = "ClipHistory"
         private const val SYSTEMUI = "com.android.systemui"
 
-        private const val MIN_GAP_MS = 350L
         private const val PASSIVE_GAP_MS = 1500L
         private const val RECENT_COPY_WINDOW_MS = 10_000L
         private const val LONG_CLICK_WINDOW_MS = 6_000L
+
+        /**
+         * 连续点击复制时，每一次点击都要单独入队、单独读取，不能再合并成一次。
+         * 这里只把“同一次复制”的辅助信号并掉：预览/提示紧跟点击、或短时间内的重复弱信号。
+         */
+        private const val SUPPRESS_SUPP_AFTER_EXPLICIT_MS = 250L
+        private const val COALESCE_SUPP_MS = 140L
+        private const val COALESCE_WEAK_MS = 80L
+        private const val COALESCE_STRONG_MS = 40L
 
         // 触发来源
         private const val T_CLICK_COPY = "CLICK_COPY"
@@ -81,11 +89,22 @@ class ClipWatcherService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private var probe: ProbeView? = null
 
-    private var pendingRun: Runnable? = null
-    private var pendingTrigger = ""
-    private var pendingSource: String? = null
-    private var pendingDue = 0L
-    private var lastProbeAt = 0L
+    private data class CaptureHint(
+        val trigger: String,
+        val source: String?,
+        val createdAt: Long,
+        val dueAt: Long,
+        val passive: Boolean,
+    )
+
+    /** 待处理的复制信号队列：按到达顺序逐个读取，不再把连续点击合并成最新一条。 */
+    private val hintQueue = ArrayDeque<CaptureHint>()
+    private var activeHint: CaptureHint? = null
+    private var lastAcceptedHint: CaptureHint? = null
+    private var workerRunning = false
+    private var pumpRun: Runnable? = null
+    private var active = false
+
     private var lastPassiveAt = 0L
     private var lastExplicitAt = 0L
     private var lastLongClickAt = 0L
@@ -103,7 +122,7 @@ class ClipWatcherService : AccessibilityService() {
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_USER_PRESENT) {
-                requestCapture(T_UNLOCK, 700, source = currentApp, passive = true)
+                requestCapture(T_UNLOCK, source = currentApp, passive = true)
             }
         }
     }
@@ -111,11 +130,12 @@ class ClipWatcherService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        active = true
         wm = getSystemService(WindowManager::class.java)
         ClipRepository.init(this)
         ClipboardGuard.init(this)
         registerUnlockReceiver()
-        requestCapture(T_SERVICE_START, 600, source = null, passive = true)
+        requestCapture(T_SERVICE_START, source = null, passive = true)
     }
 
     override fun onInterrupt() = Unit
@@ -131,8 +151,13 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     private fun cleanup() {
-        pendingRun?.let { main.removeCallbacks(it) }
-        pendingRun = null
+        active = false
+        pumpRun?.let { main.removeCallbacks(it) }
+        pumpRun = null
+        hintQueue.clear()
+        activeHint = null
+        lastAcceptedHint = null
+        workerRunning = false
         removeProbe()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(unlockReceiver) }
@@ -186,17 +211,18 @@ class ClipWatcherService : AccessibilityService() {
         when {
             isCopyLabel(label) -> {
                 lastLongClickAt = 0L
-                requestCapture(T_CLICK_COPY, 260, source = source)
+                // 每一次带“复制/剪切”字样的点击都算一次新的复制，逐个入队，不能合并。
+                requestCapture(T_CLICK_COPY, source = source)
             }
             now - lastLongClickAt in 0L..LONG_CLICK_WINDOW_MS -> {
                 // 长按菜单里的“复制”往往只有图标、没有文字，长按后的第一次点击也读一次。
                 lastLongClickAt = 0L
-                requestCapture(T_LONG_CLICK, 320, source = source, passive = true)
+                requestCapture(T_LONG_CLICK, source = source, passive = true)
             }
             now - lastExplicitAt < RECENT_COPY_WINDOW_MS &&
                 event.className?.toString() != "android.widget.EditText" -> {
-                // 系统剪贴板预览还挂着时再次复制，可能不会再弹新窗口。
-                requestCapture(T_RECENT_TAP, 240, source = currentApp ?: source)
+                // 系统剪贴板预览还挂着时再次复制，可能不会再弹新窗口，因此把之后的点击也当作候选复制。
+                requestCapture(T_RECENT_TAP, source = currentApp ?: source)
             }
         }
     }
@@ -207,14 +233,14 @@ class ClipWatcherService : AccessibilityService() {
         val copied = COPIED_HINTS.any { text.contains(it) }
         val pasted = PASTE_HINTS.any { text.contains(it) }
         if (copied && !pasted) {
-            requestCapture(T_COPIED_TOAST, 110, source = if (pkg == SYSTEMUI) currentApp else pkg)
+            requestCapture(T_COPIED_TOAST, source = if (pkg == SYSTEMUI) currentApp else pkg)
         }
     }
 
     private fun onWindowStateChanged(event: AccessibilityEvent, pkg: String) {
         if (pkg == SYSTEMUI) {
             if (isClipboardPreview(event)) {
-                requestCapture(T_SYSTEM_PREVIEW, 90, source = currentApp)
+                requestCapture(T_SYSTEM_PREVIEW, source = currentApp)
             }
             return
         }
@@ -225,14 +251,14 @@ class ClipWatcherService : AccessibilityService() {
             currentApp = pkg
             if (!left.isNullOrBlank()) {
                 // 切换应用时补读一次：有些复制动作没有产生任何可识别的事件。
-                requestCapture(T_APP_SWITCH, 600, source = left, passive = true)
+                requestCapture(T_APP_SWITCH, source = left, passive = true)
             }
         }
     }
 
     private fun onWindowsChanged(event: AccessibilityEvent) {
         if (event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_ADDED != 0 && clipboardWindowShowing()) {
-            requestCapture(T_SYSTEM_PREVIEW, 100, source = currentApp)
+            requestCapture(T_SYSTEM_PREVIEW, source = currentApp)
         }
     }
 
@@ -258,7 +284,7 @@ class ClipWatcherService : AccessibilityService() {
             if (!event.isPassword && full != null && pkg == selectionPackage &&
                 full.length == selectionLength && full.hashCode() == selectionHash
             ) {
-                requestCapture(T_SELECTION_END, 300, source = if (pkg == SYSTEMUI) currentApp else pkg)
+                requestCapture(T_SELECTION_END, source = if (pkg == SYSTEMUI) currentApp else pkg)
             }
         }
     }
@@ -344,76 +370,137 @@ class ClipWatcherService : AccessibilityService() {
         runCatching { packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
     }
 
-    // ---------------- 触发与防抖 ----------------
+    // ---------------- 复制信号队列与焦点探针 ----------------
 
     private fun isPassive(trigger: String): Boolean =
         trigger == T_APP_SWITCH || trigger == T_UNLOCK || trigger == T_SERVICE_START || trigger == T_LONG_CLICK
 
+    private fun isStrong(trigger: String): Boolean = trigger == T_CLICK_COPY
+
+    private fun isWeak(trigger: String): Boolean = trigger == T_RECENT_TAP || trigger == T_SELECTION_END
+
+    private fun isSupplementary(trigger: String): Boolean =
+        trigger == T_SYSTEM_PREVIEW || trigger == T_COPIED_TOAST
+
+    private fun triggerDelayMs(trigger: String): Long = when (trigger) {
+        // 连续点击时，马上开始探测；第一次读到旧内容会由探针内的短间隔轮询继续重试。
+        T_CLICK_COPY -> 0L
+        T_SYSTEM_PREVIEW -> 0L
+        T_COPIED_TOAST -> 0L
+        T_SELECTION_END -> 10L
+        T_RECENT_TAP -> 0L
+        T_LONG_CLICK -> 20L
+        T_APP_SWITCH -> 450L
+        T_UNLOCK -> 550L
+        T_SERVICE_START -> 450L
+        else -> 0L
+    }
+
     /**
-     * 请求读一次剪贴板。短时间内的多个信号合并成一次；明确的复制信号会顶替补漏信号。
+     * 记录一次复制信号。
      *
-     * @param delay 延迟多久读。给源应用留出把内容真正写进剪贴板的时间。
+     * 连续点击复制时，每一次点击都是一个独立信号，按到达顺序排队、逐个读取，不会再合并成“最新一条”。
+     * 只有同一次复制产生的辅助信号（例如点击后紧跟的系统剪贴板预览）才会被并掉，
+     * 避免同一次复制占用两次探针、拖慢后面的点击。
+     *
      * @param source 内容是在哪个应用里复制的，只用于显示“来源”。
      */
-    private fun requestCapture(trigger: String, delay: Long, source: String?, passive: Boolean = false) {
+    private fun requestCapture(trigger: String, source: String?, passive: Boolean = false) {
         val now = SystemClock.uptimeMillis()
         val passiveTrigger = passive || isPassive(trigger)
+
         if (passiveTrigger) {
             if (trigger == T_APP_SWITCH || trigger == T_UNLOCK || trigger == T_SERVICE_START) {
                 if (now - lastPassiveAt < PASSIVE_GAP_MS) return
                 lastPassiveAt = now
             }
-            if (pendingRun != null && !isPassive(pendingTrigger)) return
+            // 有明确的复制信号正在读或排队时，不再用补漏信号插队。
+            if (activeHint?.passive == false || hintQueue.any { !it.passive }) return
+            val last = lastAcceptedHint
+            if (last != null && !last.passive && now - last.createdAt < 600L) return
         } else {
             lastExplicitAt = now
+            if (isDuplicateExplicitSignal(trigger, now)) {
+                if (BuildConfig.DEBUG) Log.d(TAG, "hint ignore $trigger (duplicate)")
+                return
+            }
+            // 明确的复制信号优先：丢掉还没执行的补漏信号，避免拖慢当前读取。
+            if (hintQueue.any { it.passive }) hintQueue.removeAll { it.passive }
         }
 
-        val due = maxOf(now + delay, lastProbeAt + MIN_GAP_MS)
-        val pending = pendingRun
-        if (pending != null) {
-            if (!passiveTrigger && isPassive(pendingTrigger)) {
-                pendingTrigger = trigger
-                pendingSource = source
-            }
-            if (due > pendingDue) {
-                pendingDue = due
-                main.removeCallbacks(pending)
-                main.postAtTime(pending, pendingDue)
-            }
-            return
+        val hint = CaptureHint(
+            trigger = trigger,
+            source = source,
+            createdAt = now,
+            dueAt = now + triggerDelayMs(trigger),
+            passive = passiveTrigger,
+        )
+        hintQueue.addLast(hint)
+        lastAcceptedHint = hint
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "hint enqueue $trigger q=${hintQueue.size} active=${activeHint?.trigger}")
         }
-
-        pendingTrigger = trigger
-        pendingSource = source
-        pendingDue = due
-        val runnable = Runnable {
-            pendingRun = null
-            val t = pendingTrigger
-            val s = pendingSource
-            pendingSource = null
-            performCapture(t, s)
-        }
-        pendingRun = runnable
-        main.postAtTime(runnable, pendingDue)
+        pumpQueue()
     }
 
-    private fun performCapture(trigger: String, source: String?) {
-        if (probe != null) return
-        lastProbeAt = SystemClock.uptimeMillis()
+    /** 只合并“同一次复制”的重复信号；两次真实的复制点击永远不会被合并。 */
+    private fun isDuplicateExplicitSignal(trigger: String, now: Long): Boolean {
+        val last = lastAcceptedHint ?: return false
+        val age = now - last.createdAt
+        if (age < 0L || age > 600L) return false
+        return when {
+            isSupplementary(trigger) ->
+                if (isSupplementary(last.trigger)) age < COALESCE_SUPP_MS
+                else age <= SUPPRESS_SUPP_AFTER_EXPLICIT_MS
 
-        // 本应用正好在前台时可以直接读；读不到说明当前没有焦点，再启用 1 像素探针。
-        val direct = ClipboardAccess.capture(this, source)
-        if (direct != ClipboardAccess.Outcome.NOT_READABLE) {
-            if (BuildConfig.DEBUG) Log.d(TAG, "capture $trigger direct -> $direct")
+            isWeak(trigger) -> isWeak(last.trigger) && age < COALESCE_WEAK_MS
+            isStrong(trigger) -> isStrong(last.trigger) && age < COALESCE_STRONG_MS
+            else -> false
+        }
+    }
+
+    private fun pumpQueue() {
+        pumpRun?.let { main.removeCallbacks(it) }
+        pumpRun = null
+        if (!active || workerRunning) return
+
+        val next = hintQueue.firstOrNull() ?: return
+        val wait = next.dueAt - SystemClock.uptimeMillis()
+        if (wait > 0L) {
+            val runnable = Runnable {
+                pumpRun = null
+                pumpQueue()
+            }
+            pumpRun = runnable
+            main.postDelayed(runnable, wait)
             return
         }
-        startProbe(trigger, source)
+
+        hintQueue.removeFirst()
+        workerRunning = true
+        activeHint = next
+        performCapture(next) {
+            activeHint = null
+            workerRunning = false
+            if (active) pumpQueue()
+        }
+    }
+
+    private fun performCapture(hint: CaptureHint, onDone: () -> Unit) {
+        // 本应用正好在前台时可以直接读；读不到说明当前没有焦点，再启用 1 像素探针。
+        val direct = ClipboardAccess.capture(this, hint.source)
+        if (direct != ClipboardAccess.Outcome.NOT_READABLE) {
+            if (BuildConfig.DEBUG) Log.d(TAG, "capture ${hint.trigger} direct -> $direct")
+            main.post(onDone)
+            return
+        }
+        startProbe(hint, onDone)
     }
 
     // ---------------- 1 像素焦点探针 ----------------
 
-    private fun startProbe(trigger: String, source: String?) {
-        val view = ProbeView(trigger, source)
+    private fun startProbe(hint: CaptureHint, onDone: () -> Unit) {
+        val view = ProbeView(hint, onDone)
         val lp = WindowManager.LayoutParams(
             1,
             1,
@@ -431,31 +518,39 @@ class ClipWatcherService : AccessibilityService() {
         val added = runCatching { wm.addView(view, lp) }.isSuccess
         if (!added) {
             probe = null
-            if (BuildConfig.DEBUG) Log.d(TAG, "probe $trigger addView failed")
+            if (BuildConfig.DEBUG) Log.d(TAG, "probe ${hint.trigger} addView failed")
+            main.post(onDone)
             return
         }
         // 有的系统上焦点回调来得晚或不来，而剪贴板放行看的是系统认定的焦点：补几次主动尝试。
-        main.postDelayed({ if (probe === view && !view.done) view.attempt("poll140", last = false) }, 140)
-        main.postDelayed({ if (probe === view && !view.done) view.attempt("poll320", last = false) }, 320)
-        main.postDelayed({ if (probe === view && !view.done) view.attempt("timeout", last = true) }, 700)
+        // 轮询间隔尽量短，连续点击时才能在下一份内容覆盖剪贴板之前把上一份读走。
+        main.postDelayed({ if (probe === view && !view.done) view.attempt("poll35", last = false) }, 35)
+        main.postDelayed({ if (probe === view && !view.done) view.attempt("poll80", last = false) }, 80)
+        main.postDelayed({ if (probe === view && !view.done) view.attempt("poll150", last = false) }, 150)
+        main.postDelayed({ if (probe === view && !view.done) view.attempt("poll250", last = false) }, 250)
+        main.postDelayed({ if (probe === view && !view.done) view.attempt("timeout", last = true) }, 380)
     }
 
     private inner class ProbeView(
-        private val trigger: String,
-        private val source: String?,
+        private val hint: CaptureHint,
+        private val onDone: () -> Unit,
     ) : View(this@ClipWatcherService) {
 
         var done = false
+        private var finished = false
 
         fun attempt(stage: String, last: Boolean) {
             if (done) return
-            val outcome = ClipboardAccess.capture(this@ClipWatcherService, source)
-            if (BuildConfig.DEBUG) Log.d(TAG, "probe $trigger $stage -> $outcome")
+            val outcome = ClipboardAccess.capture(this@ClipWatcherService, hint.source)
+            if (BuildConfig.DEBUG) Log.d(TAG, "probe ${hint.trigger} $stage -> $outcome")
             when (outcome) {
-                // 探针刚拿到焦点时剪贴板可能还是旧内容，再等一小会儿；最后一次仍无变化就结束。
-                ClipboardAccess.Outcome.NOT_READABLE,
-                ClipboardAccess.Outcome.NO_CHANGE,
-                -> if (last) finish()
+                ClipboardAccess.Outcome.NOT_READABLE -> if (last) finish()
+                ClipboardAccess.Outcome.NO_CHANGE -> {
+                    // 剪贴板还是旧内容：
+                    // - 补漏信号，或队列里还有下一次点击 → 立即结束，让后续点击尽快读取；
+                    // - 队列已空且是明确的复制信号 → 等到超时，给写入较慢的应用留时间。
+                    if (last || hint.passive || hintQueue.isNotEmpty()) finish()
+                }
                 else -> finish()
             }
         }
@@ -464,14 +559,19 @@ class ClipWatcherService : AccessibilityService() {
             if (done) return
             done = true
             // 不能在自己的焦点回调里当场移除窗口，否则系统处理焦点变化时可能崩溃。
-            main.post { if (probe === this) removeProbe() }
+            main.post {
+                if (probe === this) removeProbe()
+                if (!finished) {
+                    finished = true
+                    onDone()
+                }
+            }
         }
 
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
             super.onWindowFocusChanged(hasWindowFocus)
             if (!hasWindowFocus || done) return
             attempt("focus", last = false)
-            main.postDelayed({ if (!done) attempt("focus+160", last = true) }, 160)
         }
     }
 

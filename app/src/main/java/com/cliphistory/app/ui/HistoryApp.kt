@@ -86,6 +86,8 @@ import kotlinx.coroutines.launch
 fun HistoryApp(vm: ClipViewModel) {
     val context = LocalContext.current
     val clips by vm.clips.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
+    val updateMessage by vm.updateMessage.collectAsStateWithLifecycle()
     val filtered = remember(clips, vm.query) { TextMerge.filterClips(clips, vm.query) }
     val labels = remember { AppLabels(context.applicationContext) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -111,6 +113,7 @@ fun HistoryApp(vm: ClipViewModel) {
         }
     }
     LaunchedEffect(Unit) {
+        vm.autoCheckForUpdates()
         while (true) {
             delay(30_000)
             now = System.currentTimeMillis()
@@ -123,6 +126,12 @@ fun HistoryApp(vm: ClipViewModel) {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(text, duration = SnackbarDuration.Short)
         }
+    }
+
+    LaunchedEffect(updateMessage) {
+        val text = updateMessage ?: return@LaunchedEffect
+        message(text)
+        vm.consumeUpdateMessage()
     }
 
     fun syncNow() {
@@ -175,6 +184,10 @@ fun HistoryApp(vm: ClipViewModel) {
                     onClearAll = {
                         menuOpen = false
                         showClearDialog = true
+                    },
+                    onCheckUpdate = {
+                        menuOpen = false
+                        vm.checkForUpdates()
                     },
                     onHelp = {
                         menuOpen = false
@@ -329,6 +342,16 @@ fun HistoryApp(vm: ClipViewModel) {
             },
         )
     }
+
+    if (updateState.visible) {
+        UpdateDialog(
+            state = updateState,
+            onDismiss = { vm.dismissUpdate() },
+            onDownload = { vm.downloadUpdate() },
+            onCancelDownload = { vm.cancelDownload() },
+            onInstall = { vm.installUpdate(context) },
+        )
+    }
 }
 
 @Composable
@@ -369,6 +392,7 @@ private fun MainTopBar(
     onMenuDismiss: () -> Unit,
     onStartSelection: () -> Unit,
     onClearAll: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onHelp: () -> Unit,
 ) {
     TopAppBar(
@@ -400,6 +424,11 @@ private fun MainTopBar(
                     Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "更多")
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
+                    DropdownMenuItem(
+                        text = { Text("检查更新") },
+                        onClick = onCheckUpdate,
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null) },
+                    )
                     DropdownMenuItem(
                         text = { Text("使用说明") },
                         onClick = onHelp,
@@ -582,7 +611,7 @@ private fun StatusCard(
             if (!enabled) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Android 10 起，普通应用不能在后台读取剪贴板。剪迹在检测到复制动作时，用一个 1 像素的透明窗口短暂取得焦点来读取内容；不读取屏幕上的其他信息，也不联网。",
+                    text = "Android 10 起，普通应用不能在后台读取剪贴板。剪迹在检测到复制动作时，用一个 1 像素的透明窗口短暂取得焦点来读取内容；不读取屏幕上的其他信息，剪贴板内容不会上传。",
                     style = MaterialTheme.typography.bodySmall,
                     lineHeight = 19.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -601,7 +630,7 @@ private fun StatusCard(
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "无网络权限 · 仅保留 3 天 · 已记录 $count 条",
+                        text = "记录仅存本机 · 保留 3 天 · 已记录 $count 条",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -959,19 +988,28 @@ private fun HelpDialog(onDismiss: () -> Unit) {
                 HelpSection(
                     title = "4. 保留时间与隐私",
                     body = "记录只保存在本机应用私有数据库里，复制满 3 天后自动删除，不参与系统备份与换机迁移。\n" +
-                        "应用没有申请联网、存储、悬浮窗或通知权限，清单里唯一的特殊能力是无障碍服务。",
+                        "剪贴板历史不会上传。应用只申请联网权限用于检查更新和下载更新包（GitHub / 国内加速镜像），" +
+                        "以及“安装未知应用”权限用于安装校验通过的更新包；不申请存储、悬浮窗或通知权限，清单里唯一的特殊能力是无障碍服务。",
                 )
                 HelpSection(
-                    title = "5. 常见问题",
+                    title = "5. 检查更新",
+                    body = "右上角菜单 → 检查更新；另外每次安装/打开后最多每 24 小时自动检查一次，没有更新或断网时不会打扰。\n" +
+                        "更新索引 index.json 与安装包托管在 GitHub，并依次尝试 ghfast、gh-proxy、jsDelivr 等国内加速镜像。" +
+                        "下载完成后校验 SHA-256、包名与版本号，再调起系统安装器；首次安装更新需允许“安装未知应用”。\n" +
+                        "更新检查只发送普通 HTTP 请求，不携带剪贴板历史或设备标识。",
+                )
+                HelpSection(
+                    title = "6. 常见问题",
                     body = "· 复制后系统提示“剪迹已粘贴您剪贴板中的内容”：这是 Android 的剪贴板隐私提示，" +
                         "可在系统隐私设置里关闭「显示剪贴板访问权限」。\n" +
                         "· 部分银行类应用会因开启无障碍而拒绝运行：这是系统/银行应用的限制，可临时关闭剪迹的复制检测。\n" +
                         "· 如果后台记录偶尔中断：请允许剪迹自启动、关闭电池优化，并确认无障碍服务仍处于开启状态。\n" +
-                        "· 没有开启复制检测时，打开剪迹也会读取一次当前剪贴板，补记刚刚复制的内容。",
+                        "· 没有开启复制检测时，打开剪迹也会读取一次当前剪贴板，补记刚刚复制的内容。\n" +
+                        "· 连续快速点击复制时，每次点击都会单独读取；但如果两次点击间隔短于约 0.1 秒，仍可能因系统剪贴板已被覆盖而只保留较新的内容。",
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(
-                    text = "剪迹 ${BuildConfig.VERSION_NAME} · 完全离线 · 无网络权限",
+                    text = "剪迹 ${BuildConfig.VERSION_NAME} · 剪贴板仅存本机 · 仅更新检查联网",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),

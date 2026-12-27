@@ -1,25 +1,25 @@
 # 剪迹（ClipHistory）
 
-一个只在本机运行的 Android 剪贴板历史管理器：自动记录连续复制的内容，**列表按天分组**（今天 / 昨天 / 具体日期），支持批量选择并合并复制，**合并结果不会再次进入历史列表**；所有记录保留 3 天后自动清除；应用没有联网权限，后台复制检测只依赖无障碍服务。
+一个 Android 剪贴板历史管理器：自动记录连续复制的内容，**列表按天分组**（今天 / 昨天 / 具体日期），支持批量选择并合并复制，**合并结果不会再次进入历史列表**；所有记录保留 3 天后自动清除。连续快速点击复制时，每次点击都会单独排队读取；内置基于 `index.json` 的检查更新与 APK 下载安装，更新索引/安装包指向 GitHub 与国内加速镜像。剪贴板历史只保存在本机，仅检查更新和下载更新包时联网；后台复制检测只依赖无障碍服务。
 
 - 应用名：**剪迹**
 - 包名：`com.cliphistory.app`
-- 版本：`1.1.0`（versionCode 2，新增按天分组）
-- 安装包：GitHub Releases [v1.1.0](https://github.com/our16/clip-history/releases/tag/v1.1.0) 附件 `ClipHistory-v1.1.0.apk`（6.57 MB，已签名 release 包）；本地工作区也保留在 `dist/ClipHistory-v1.1.0.apk`
+- 版本：`1.2.0`（versionCode 3：修复连续点击复制 + 新增内置更新）
+- 安装包：GitHub Releases [v1.2.0](https://github.com/our16/clip-history/releases/tag/v1.2.0) 附件 `ClipHistory-v1.2.0.apk`（6.59 MB，已签名 release 包）；本地工作区也保留在 `dist/ClipHistory-v1.2.0.apk`
 - 最低系统：Android 8.0（API 26）；目标 API 36；已在 Android 15（API 35）模拟器上完整实测
 
 ## 安装
 
-从 [Releases](https://github.com/our16/clip-history/releases/latest) 下载 `ClipHistory-v1.1.0.apk` 后传到手机安装；或自行构建后：
+从 [Releases](https://github.com/our16/clip-history/releases/latest) 下载 `ClipHistory-v1.2.0.apk` 后传到手机安装；或自行构建后：
 
 ```bash
 ./gradlew :app:assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-也可以把 APK 传到手机后直接点击安装（自签名安装包需要允许“安装未知应用”）。已安装 1.0.0 的设备可直接覆盖升级，历史记录与无障碍授权保留。
+也可以把 APK 传到手机后直接点击安装（自签名安装包需要允许“安装未知应用”）。已安装 1.0.0 / 1.1.0 的设备可直接覆盖升级，历史记录与无障碍授权保留。
 
-- SHA-256：`76d36c2e6ce3cca9df898208142ad95c53d7899b8c3e399dcd7228e377491a58`
+- SHA-256：`b8d870155c694f5a6ac9cf4be0802ccec7092dd0dd0acbd7b2883213673d3327`
 - 签名证书 SHA-256：`1C:BF:C3:B8:B1:97:B3:8A:78:B5:A2:37:68:6D:C7:53:0F:AA:82:4D:6F:2A:E6:48:52:B9:2B:0B:A4:85:BF:3C`
 
 首次打开后：
@@ -30,6 +30,18 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 4. 如果无障碍开关是灰色的：系统设置 → 应用 → 剪迹 → 右上角 ⋮ → **允许受限设置**，再重新打开。
 
 > 即使不开启复制检测，每次打开剪迹时也会读取一次当前剪贴板，补记刚刚复制的内容；但只有开启无障碍后才能在后台连续记录。
+
+### 内置更新
+
+- 右上角菜单 → **检查更新**；另外应用每次启动/打开后最多每 24 小时自动检查一次，没有更新或断网时保持静默。
+- 更新索引 `index.json` 位于仓库根目录，应用按以下顺序尝试，命中即用：
+  1. `https://ghfast.top/https://raw.githubusercontent.com/our16/clip-history/main/index.json`
+  2. `https://gh-proxy.com/https://raw.githubusercontent.com/our16/clip-history/main/index.json`
+  3. `https://cdn.jsdelivr.net/gh/our16/clip-history@main/index.json`
+  4. `https://raw.githubusercontent.com/our16/clip-history/main/index.json`
+- `index.json` 的 `latest.apk.urls` 同时列出下载地址：ghfast、gh-proxy、ghproxy.net 三个加速镜像优先，GitHub Releases 直链兜底。
+- 下载完成后校验文件大小、SHA-256、APK 包名与 `versionCode`，再通过 FileProvider 交给系统安装器；首次使用需允许剪迹“安装未知应用”。
+- 更新检查只发送普通 HTTP 请求（`User-Agent: ClipHistory/版本号`），不携带任何剪贴板历史、账号或设备标识。
 
 ## 界面
 
@@ -47,17 +59,25 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 |---|---|
 | ![按天分组-今天与昨天](docs/screenshots/07-day-groups.png) | ![按天分组-具体日期](docs/screenshots/08-day-groups-bottom.png) |
 
+内置更新（截图为调试构建配合本地 mock 索引验证完整流程；release 包使用 GitHub 索引与国内加速镜像）：
+
+| 发现新版本 | 下载并通过校验，等待安装 |
+|---|---|
+| ![发现新版本](docs/screenshots/09-update-dialog.png) | ![准备安装](docs/screenshots/10-update-ready.png) |
+
 ## 需求对照
 
 | 需求 | 实现 | 验证 |
 |---|---|---|
 | 查看连续的复制列表 | 任意应用复制的文本自动入库，最新在前；显示时间、来源应用、字数、剩余保留时间；重复文本只移到最前，不产生重复条目 | Chrome 连续复制多条 → 列表顺序、来源、字数正确；重复复制后仍为原条数 |
+| 连续点击复制都要统计 | 复制信号改为 FIFO 队列：每次带“复制/剪切”字样的点击、每次系统预览或补漏点击都独立入队、逐个探测读取；只合并同一次复制的辅助信号（点击后的预览/“已复制”提示），不再把所有信号合成“最新一条” | 5 次连续点击（约 150ms 间隔，带复制字样）全部入库；无复制字样的 3 次连点（预览 + 补漏点击）全部入库；更快（约 70ms）的极端连点也可捕获较新多条；详见“实测记录” |
+| 内置更新逻辑与 index.json | 根目录提供 `index.json`；应用按序尝试 ghfast、gh-proxy、jsDelivr、GitHub Raw 获取索引，读取 `latest.apk.urls` 中镜像/直链下载；校验大小、SHA-256、包名与 versionCode 后调起系统安装器；支持菜单手动检查与每 24 小时自动检查 | 单元测试覆盖索引解析与拒绝非法索引；模拟器 debug 构建连接本地 mock 索引：自动弹出更新、下载、SHA/包名校验通过、进入“准备安装”；release 校验使用同一解析与下载实现 |
 | 按天分组 | 按本地日期分组，日期从新到旧，组内从新到旧；“今天”“昨天”优先，更早显示“M月d日 周X”，跨年带年份；分组标题可吸顶，显示当天条数；卡片内只显示时分，不再重复日期；跨午夜自动重新分组 | 注入跨 4 天的历史记录 → 显示“今天 1 条 / 昨天 2 条 / 12月25日 周五 1 条 / 12月24日 周四 2 条”，80 小时前的过期记录被删除；多选、合并、升级安装后分组均正常；新增 `DayGroupsTest` 4 个用例 |
 | 批量选择某一批复制历史 | 顶栏批量选择图标或长按条目进入多选；支持逐条勾选、全选/取消全选、批量删除；点「合并复制」可调整顺序（默认按复制时间早→晚，或按点选顺序）和分隔方式（换行/空行/空格/直接相连），带预览 | 2 条、4 条、6 条（跨天分组）多选合并均通过；合并预览字符数与系统剪贴板预览一致 |
 | 批量选择的复制内容不要出现在列表 | 本应用写入的剪贴板带 `ClipData` extras 标记 + 时间戳 + 文本哈希三重防回录；合并结果和单条复制都不会调用历史写入 | 合并前后数据库行数不变（2→2、4→4）；切换应用触发后台补读后仍不变；release 包同样验证（界面保持 2 条） |
 | 本地保留 3 天 | 每条记录 72 小时过期；在应用启动、新增记录、解锁、界面每 30 秒检查时清理；界面显示“剩 X天X小时” | 注入 4 天前、3 天零 5 分钟前的记录 → 启动后被清除；71 小时前的记录保留并显示“剩 59 分钟” |
-| 整个过程不需要联网 | 清单中无 `INTERNET` 等任何网络权限，不引入网络库；关闭系统备份与换机迁移；数据仅写入应用私有 SQLite | `aapt2 dump permissions` 仅见 AndroidX 自动生成的签名级权限；断网模拟器完整运行 |
-| 只需要该有的复制检测权限 | 不申请存储、悬浮窗、通知、位置等权限；唯一需要用户开启的是无障碍服务；不监听按键、不申请悬浮窗权限（探针窗口由无障碍服务创建） | 安装后权限列表为空；仅开启无障碍即可后台记录 |
+| 剪贴板记录本地保存、不联网上传 | 剪贴板历史只写入应用私有 SQLite 并保留 3 天；不引入第三方网络库，更新用系统 `HttpURLConnection` 只访问 GitHub / 镜像；关闭系统备份与换机迁移 | 断网时记录、搜索、合并、3 天清理全部正常；更新检查失败不影响任何剪贴板功能 |
+| 只需要该有的复制检测权限 | 复制检测只依赖用户手动开启的无障碍服务，不监听按键、不申请悬浮窗权限（探针窗口由无障碍服务创建）；不申请存储、通知、位置权限。为内置更新额外声明普通权限 `INTERNET` 与 `REQUEST_INSTALL_PACKAGES`（“安装未知应用”），仅更新流程使用 | 除更新相关的两个普通权限与 AndroidX 签名级权限外无其他权限；不开启无障碍时仅支持打开应用时补读当前剪贴板 |
 | 先调研现有项目再出 APK | 分析 ClipDock、Cupy、Klipino、easy-clipboard、Copypus、ClipShare 等；复用 MIT 许可的 ClipDock 焦点探针思路，编写面向手机的轻量应用并产出签名 APK | 见下文“现有项目调研” |
 
 ## 现有项目调研
@@ -73,16 +93,21 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | [emilioaugust/Copypus](https://github.com/emilioaugust/Copypus) | MIT | 无障碍 + 轮询、图片/收藏等大量功能；无 3 天保留与批量合并原样排除。 |
 | [aa2013/ClipShare](https://github.com/aa2013/ClipShare) | GPL-3.0 | Flutter 跨设备同步；后台捕获依赖系统日志/隐藏 API，且包含网络同步，不符合离线约束。 |
 
-结论：现成项目证明“无障碍 + 焦点探针”在 Android 10+ 无 root/Shizuku 条件下可行，但没有一个同时满足 **手机优先 + 3 天保留 + 批量合并复制不回录 + 零网络/最小权限 + 单条/批量复制均不污染历史**。因此以 ClipDock 的 MIT 方案为基础编写了本应用，依赖只有 AndroidX / Compose。
+结论：现成项目证明“无障碍 + 焦点探针”在 Android 10+ 无 root/Shizuku 条件下可行，但没有一个同时满足 **手机优先 + 3 天保留 + 批量合并复制不回录 + 剪贴板数据零上传/最小权限 + 单条/批量复制均不污染历史**。因此以 ClipDock 的 MIT 方案为基础编写了本应用，依赖只有 AndroidX / Compose。
 
 ## 权限与隐私
 
-APK 合并后的清单中没有 `INTERNET`、`ACCESS_NETWORK_STATE`、存储、`SYSTEM_ALERT_WINDOW`、`POST_NOTIFICATIONS` 等权限；只存在：
+APK 合并后的清单包含以下权限（`aapt2 dump permissions` 可复核）：
 
+- `android.permission.INTERNET`：**仅**用于检查更新与下载更新包（`update/UpdateRepository` 使用系统 `HttpURLConnection`）。无障碍复制检测服务本身没有任何网络代码，剪贴板文本、来源、历史数量等都不会发送到网络。
+- `android.permission.REQUEST_INSTALL_PACKAGES`：**仅**用于在下载并校验更新包后调起系统安装器；首次安装更新时系统会要求用户允许剪迹“安装未知应用”。
 - `com.cliphistory.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`：AndroidX Core 自动生成的 **signature 级**权限，仅用于约束本应用自己的动态广播接收器，不需要用户授予。
 - 无障碍服务 `ClipWatcherService`：由系统以 `BIND_ACCESSIBILITY_SERVICE` 绑定，用户在系统设置中手动开启。
-- `<queries>` 声明（非权限）：只用于把复制来源的包名解析成应用名称。
+- 不申请存储、`SYSTEM_ALERT_WINDOW`、`POST_NOTIFICATIONS`、位置、`ACCESS_NETWORK_STATE` 等权限。
+- `<queries>` 声明（非权限）：用于把复制来源的包名解析成应用名称，以及查找系统安装器。
 - `android:allowBackup="false"` + `dataExtractionRules` / `fullBackupContent="false"`：记录不参与云备份和换机迁移。
+
+> 更新索引与安装包都通过 HTTPS 获取；release 构建禁用明文流量。debug 构建才会为模拟器本地 mock 索引放开明文流量，并优先读取 `BuildConfig.DEBUG_UPDATE_INDEX_URL`。
 
 服务只做以下事情：
 
@@ -102,15 +127,18 @@ APK 合并后的清单中没有 `INTERNET`、`ACCESS_NETWORK_STATE`、存储、`
 
 ```
 AccessibilityService (ClipWatcherService)
-  ├─ 识别复制信号 → 350ms 防抖合并 → 前台直接读 / 1×1 焦点探针
+  ├─ 识别复制信号 → 去重(同一次复制) → FIFO 队列 → 逐个：前台直接读 / 1×1 焦点探针
   ├─ ClipboardAccess：读时间戳/extras → 过滤自身写入、敏感标记、非文本、超长
   └─ ClipRepository：单线程 SQLite（clips.db）→ StateFlow<List<ClipEntry>>
                                      │
 MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按天分组、多选、合并预览
+      │
+      └─ ClipViewModel → UpdateRepository（index.json → 镜像下载 → SHA-256/APK 校验）→ 系统安装器
 ```
 
 关键设计：
 
+- **连续点击队列**（`ClipWatcherService`）：复制信号不再合并成一次。带“复制/剪切”字样的每次点击（`CLICK_COPY`）都作为独立强信号入队；无标签按钮的后续点击作为补漏弱信号（`RECENT_TAP`）入队；系统剪贴板预览/“已复制”提示仅在紧跟点击或另一条预览时按“同一次复制”并掉，不会吞掉两次真实点击。工作线程按 FIFO 逐个读取，点击信号延迟从 260ms 降到 0ms，探针在 35/80/150/250ms 主动轮询、380ms 超时；若队列里还有下一次点击，第一次读到旧内容就立即让位给下一次。无标签按钮通过“预览 + 最近 10 秒内的点击补漏”实现连点采集。
 - **按天分组**（`DayGroups`）：`HistoryApp` 用 `LocalDate` 按设备时区把当前筛选结果分组，日期倒序、组内按 `createdAt`/`id` 倒序；`stickyHeader` 显示“今天 / 昨天 / M月d日 周X / yyyy年M月d日 周X”和当天条数；卡片内时间改为 `HH:mm`，避免与分组标题重复。`now` 每 30 秒刷新，跨过午夜后“今天/昨天”标签会自动重算；搜索、多选、合并预览均作用于同一份分组结果。
 - **自身写入三重过滤**（`ClipboardGuard`）：`ClipData.description.extras` 写入 `com.cliphistory.app.extra.OURS=true`；记录系统分配的 `ClipDescription.timestamp` 并同步为“已读时间戳”；系统不提供 timestamp 时使用 5 秒内的文本 SHA-256 兜底。任一命中即跳过，且跳过时同步已读时间戳，所以之后切换应用、解锁、重新打开剪迹都不会把合并结果当成新复制。
 - **批量合并**：只在 `MergeSheet` 点击确认时调用 `ClipboardAccess.copyInternal(..., merged = true)` 写系统剪贴板，不调用 `ClipRepository`。合并前校验 UTF-8 字节数与字符数（上限 700,000 字节 / 500,000 字符，低于 Binder 约 1 MB 限制），过大时禁用按钮并提示。
@@ -118,16 +146,27 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
 - **来源应用**：记录复制时的前台包名（不含系统界面与输入法），界面用 `PackageManager` 解析为应用名；解析不到时显示包名，来源不明时省略。
 - **敏感内容**：来源应用若在 `ClipDescription.extras` 标记 `android.content.extra.IS_SENSITIVE`，直接跳过不记录。
 - **去重**：相同文本再次复制只更新 `created_at` 并移到最前，不产生重复行；SHA-256 建索引查找，再逐字符比对防哈希碰撞。
+- **内置更新**（`update/UpdateRepository`、`update/UpdateIndexParser`、`update/UpdateInstaller`）：`UpdateIndexParser` 解析 `schema/latest/versionCode/versionName/minSdk/notes/apk{name,size,sha256,urls}` 并拒绝缺字段、非法 SHA-256、空 URL 列表；`fetchLatest()` 依次尝试候选索引地址（release 仅 https），`download()` 依次尝试 `apk.urls`，下载时边写边算 SHA-256，失败自动切换下一个镜像；`validateApk()` 用 `PackageManager.getPackageArchiveInfo` 校验包名、`versionCode` 与索引一致且高于当前版本；`UpdateInstaller` 通过 `FileProvider(cacheDir/updates)` 授权给系统安装器，未允许“安装未知应用”时跳转 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`。自动检查成功后记录 `last_check`，24 小时内不重复联网。
+- **index.json**：仓库根目录 `index.json` 的 `latest` 指向当前 release；发新版时更新 `versionCode/versionName/notes/apk.name/size/sha256/urls` 即可，旧版应用无需改动即可发现更新。国内镜像顺序：索引 ghfast → gh-proxy → jsDelivr → GitHub Raw；APK ghfast → gh-proxy → ghproxy.net → GitHub Releases 直链。
 
 ## 实测记录（Android 15 / API 35 模拟器）
 
-- 单元测试 13 个全部通过：`./gradlew :app:testDebugUnitTest`（3 天边界、剩余时间、今天/昨天/更早文案、字数缩写、合并顺序与分隔符、剪贴板大小上限、多关键词搜索、按天分组标签/排序/跨年、HH:mm 时间格式）。
+- 单元测试 16 个全部通过：`./gradlew :app:testDebugUnitTest`（3 天边界、剩余时间、今天/昨天/更早文案、字数缩写、合并顺序与分隔符、剪贴板大小上限、多关键词搜索、按天分组标签/排序/跨年、HH:mm 时间格式、index.json 解析与非法索引拒绝）。
 - 首次安装：引导页、去开启跳转系统无障碍设置、服务详情描述、系统确认框、允许后返回状态即时变为“已开启”。
 - 后台采集：
   - Chrome 中带“复制”字样的按钮点击 → `CLICK_COPY` 探针 → 入库，来源显示 Chrome。
   - 不带复制字样的普通按钮触发 JS 复制 → 仅靠系统剪贴板预览 `SYSTEM_PREVIEW` → 入库（证明 Android 13+ 主路径有效）。
   - 连续复制 4 条 → 列表最新在前；重复复制一条 → 移到最前且总数不变。
   - 下拉/收起通知栏不再误触发探针（已排除 SystemUI 的 `FrameLayout` 通知栏窗口）。
+- 连续点击复制（v1.2.0）：
+  - 带“复制第 N 条”字样的 5 个按钮，以约 150ms 间隔连点：设备上报 5 次 `VIEW_CLICKED`，队列逐次入队读取，数据库 5 条时间戳全部更新（`连点测试 1..5` 全部捕获，5/5）；每次点击后的 `SYSTEM_PREVIEW`/`COPIED_TOAST` 均正确判为同一次复制并忽略。
+  - 4 连点约 280ms 间隔：4/4 捕获。
+  - 无复制字样的 3 个按钮以约 300ms 间隔连点：第 1 次靠系统预览、后 2 次靠“最近 10 秒点击补漏”`RECENT_TAP`，3/3 全部捕获（A/B/C）。
+  - 极限测试：0 主机延迟连点约 70ms 间隔时，设备层只上报 4 个 click，探针按顺序读到了后续 3 个内容（较早的一份已被系统剪贴板覆盖）；因此两次点击间隔低于约 0.1 秒时仍可能少记较早条目，已在帮助与“已知限制”中说明。
+- 内置更新（v1.2.0）：
+  - 主机侧验证镜像：`ghfast.top`、`gh-proxy.com`、`cdn.jsdelivr.net`、`ghproxy.net` 均可访问索引/APK（APK Range 请求返回 206）；当前网络直连 `raw.githubusercontent.com` 超时，因此放在候选索引最后兜底，`github.com` 直链放在 APK 地址最后兜底。
+  - 调试构建 v1.2.0（versionCode 3）配合本地 mock 索引（versionCode 4 / `1.2.1-test`）：首次启动自动检查并弹出“发现新版本”对话框；点“立即更新”显示进度，下载完成后 SHA-256、大小、包名、versionCode 校验通过并进入“准备安装”；点“安装”调起系统安装器（首次需要“安装未知应用”权限），确认 “Update” 后系统提示 “App installed.”，`dumpsys package` 显示 versionCode 4 / versionName `1.2.1-test`。
+  - 本地 mock 使用 `adb reverse tcp:8765 tcp:8765` 经 `127.0.0.1` 下载；模拟器用户态网络直连 `10.0.2.2` 传输 8.9MB HTTP 时被提前截断，下载器正确报错并保留“重试”，生产环境使用 HTTPS 镜像。
 - 列表功能：多关键词搜索、长按进入多选、全选/取消全选、删除选中、清空全部、帮助弹窗、深色主题均正常。
 - 按天分组（v1.1.0）：
   - 模拟器时区为 GMT，注入跨 4 天的 7 条记录（其中 1 条为 80 小时前）：启动后 80 小时前的记录被清除，剩余 6 条显示为“今天 1 条 / 昨天 2 条 / 12月25日 周五 1 条 / 12月24日 周四 2 条”；卡片时间为 `HH:mm`，每张卡片仍显示来源与剩余保留时间。
@@ -140,8 +179,8 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - 单条点击复制同样不新增记录。
 - 未开启无障碍时打开应用：直接读取当前剪贴板，补记在 Chrome 中复制的内容。
 - 3 天保留：修改 SQLite 注入 4 天前、3 天零 5 分钟前的记录，重新打开后自动删除；71 小时前的记录保留并显示“剩 59 分钟”。
-- Release 包（签名版 v1.1.0）：卸载重装后验证分组（“今天 2 条”）、后台采集、多选合并、切换应用不回录等流程，均通过；`logcat -s ClipHistory:D` 无输出。
-- APK 检查：`apksigner verify` 通过（APK Signature Scheme v2）；`aapt2 dump permissions` 无任何用户可授予权限。
+- Release 包（签名版 v1.2.0）：验证生产索引检查返回“已是最新版本（v1.2.0）”；后台采集、连续点击、按天分组、多选合并、切换应用不回录等流程均通过；`logcat -s ClipHistory:D` 无输出。v1.1.0 的 release 包在上一轮已验证卸载重装、升级安装与分组显示。
+- APK 检查：`apksigner verify` 通过（APK Signature Scheme v2）；`aapt2 dump permissions` 仅包含 `INTERNET`、`REQUEST_INSTALL_PACKAGES` 与 AndroidX 签名级权限。
 
 未在实体手机和厂商定制系统上逐一验证；Android 10–14 的兼容路径已按官方行为与公开项目实现（复制提示、选区消失、应用切换补读），但仅在 API 35 上做了本轮真机级测试。
 
@@ -160,10 +199,14 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
 # 正式包
 ./gradlew :app:assembleRelease
 # 输出：app/build/outputs/apk/release/app-release.apk
+
+# 本地验证更新流程时临时改版本号（debug 包会优先读取模拟器本地 mock 索引）
+./gradlew :app:assembleDebug -PappVersionCode=4 -PappVersionName=1.2.1-test
 ```
 
 - `local.properties` 写入本机 `sdk.dir`（已在仓库中配置为 `C:\Android\Sdk`，不要提交到版本库）。
-- 技术栈：Kotlin 2.0.21、AGP 8.7.2、Jetpack Compose BOM 2024.10.01、Material 3、SQLiteOpenHelper、StateFlow；无 Room/Hilt/网络库。
+- 技术栈：Kotlin 2.0.21、AGP 8.7.2、Jetpack Compose BOM 2024.10.01、Material 3、SQLiteOpenHelper、StateFlow；无 Room/Hilt/第三方网络库（更新使用系统 `HttpURLConnection` 与 `org.json`）。
+- 发布新版本步骤：改 `app/build.gradle.kts` 的默认 `versionCode`/`versionName` → 构建 `assembleRelease` → 上传 APK 到 GitHub Release → 用实际 APK 的 `size` 与 `sha256` 更新根目录 `index.json` 的 `latest`（包括 `notes` 与各镜像 URL）→ 推送到 `main`。旧版应用会在下一次检查更新时读取新 `index.json`。
 - 签名：读取项目根目录的 `keystore.properties`（`storeFile` 指向 `keystore/cliphistory-release.jks`），证书别名 `cliphistory`。`keystore.properties` 与 `keystore/` 已加入 `.gitignore`；**请妥善保存这两个文件**，丢失后无法用同一签名覆盖升级已安装的剪迹。文件缺失时 release 构建会退回 debug 签名，方便他人 clone 后直接编译。
 
 ## 目录结构
@@ -173,7 +216,7 @@ clip-history/
 ├── app/src/main/java/com/cliphistory/app/
 │   ├── ClipApp.kt / MainActivity.kt
 │   ├── capture/
-│   │   ├── ClipWatcherService.kt    # 无障碍复制检测 + 1px 焦点探针
+│   │   ├── ClipWatcherService.kt    # 无障碍复制检测 + FIFO 信号队列 + 1px 焦点探针
 │   │   ├── ClipboardAccess.kt       # 剪贴板读写、敏感/自身写入过滤
 │   │   ├── ClipboardGuard.kt        # 防回录标记持久化
 │   │   └── AccessibilityUtil.kt
@@ -181,17 +224,24 @@ clip-history/
 │   │   ├── ClipEntry.kt             # 数据模型 + Retention 3 天计算
 │   │   ├── ClipDatabase.kt          # SQLite 表结构
 │   │   └── ClipRepository.kt        # 串行读写、去重、上限、过期清理
+│   ├── update/
+│   │   ├── UpdateInfo.kt            # index.json 模型与解析/校验
+│   │   ├── UpdateRepository.kt      # 多镜像拉索引、下载、SHA-256 与 APK 校验
+│   │   └── UpdateInstaller.kt       # FileProvider + 系统安装器 / 未知来源设置
 │   ├── ui/
-│   │   ├── ClipViewModel.kt
+│   │   ├── ClipViewModel.kt         # 列表/多选/更新状态机
 │   │   ├── HistoryApp.kt            # 主界面、按天分组、多选、对话框、通知条
 │   │   ├── MergeSheet.kt            # 合并复制预览
+│   │   ├── UpdateUiState.kt / UpdateDialog.kt  # 检查更新/下载/安装对话框
 │   │   └── theme/Theme.kt
 │   └── util/                        # TextMerge / TimeText / DayGroups / AppLabels
-├── app/src/test/...                 # 13 个 JVM 单元测试
+├── app/src/debug/AndroidManifest.xml # 仅 debug 允许本地 mock 索引的明文 HTTP
+├── app/src/test/...                 # 16 个 JVM 单元测试
 ├── docs/screenshots/                # 实测截图
 ├── dist/                            # SHA256SUMS.txt；APK 通过 GitHub Releases 发布，不入库
+├── index.json                       # 更新索引（指向最新 Release APK 与国内镜像）
 ├── keystore/ + keystore.properties  # 发布签名（本地保留，不进版本库）
-├── research/                        # 竞品克隆、APK、测试页与截图（gitignore）
+├── research/                        # 竞品克隆、APK、mock 更新/测试页与截图（gitignore）
 ├── LICENSE                          # MIT
 ├── THIRD_PARTY_NOTICES.md           # ClipDock MIT 全文等
 └── README.md
@@ -201,6 +251,8 @@ clip-history/
 
 - 仅记录 **文本**；图片、文件、Intent 等非文本剪贴板内容会跳过。
 - 后台捕获依赖系统发出可识别的复制信号；极少数不产生任何上述信号且随后直接切换应用以外操作的应用可能漏记，此时打开剪迹会自动补读当前剪贴板。
+- 连续点击时每次点击都会独立读取，但两次点击间隔短于约 0.1 秒时，较早内容可能已被系统剪贴板覆盖，无法保证全部保留（Android 10+ 不允许后台持续监听剪贴板变化）。
 - 读取剪贴板会触发 Android 系统隐私提示（见上文）。
+- 内置更新需要联网访问 GitHub 或其国内加速镜像；如果所有镜像都不可用，更新会失败并提示，不影响剪贴板记录功能。首次安装更新需要允许剪迹“安装未知应用”；系统仍会校验更新包签名，非同一签名的包无法覆盖安装。
 - 未在实体机型上做多厂商适配。
-- 应用不会自动升级；分发或继续开发请遵守 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
+- 分发或继续开发请遵守 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
