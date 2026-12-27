@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cliphistory.app.BuildConfig
 import com.cliphistory.app.capture.AccessibilityUtil
+import com.cliphistory.app.capture.CaptureState
 import com.cliphistory.app.capture.ClipboardAccess
 import com.cliphistory.app.data.ClipEntry
 import com.cliphistory.app.data.ClipRepository
@@ -17,6 +18,7 @@ import com.cliphistory.app.update.UpdateInstaller
 import com.cliphistory.app.update.UpdateRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,8 +36,11 @@ class ClipViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var selectedIds by mutableStateOf<List<Long>>(emptyList())
         private set
-    var accessibilityEnabled by mutableStateOf(false)
+
+    /** 复制检测的真实状态：未授权 / 已授权且服务运行中 / 系统显示已授权但服务未连上。 */
+    var captureState by mutableStateOf(CaptureState.OFF)
         private set
+    private var stateCheckJob: Job? = null
 
     // ---------------- 检查更新 ----------------
 
@@ -47,12 +52,27 @@ class ClipViewModel(application: Application) : AndroidViewModel(application) {
     private var updateJob: Job? = null
 
     fun onResume() {
-        accessibilityEnabled = AccessibilityUtil.isWatcherEnabled(app)
+        refreshCaptureState()
         ClipRepository.purgeExpired(app)
+        // 无障碍服务可能比 Activity 稍晚被系统拉起，做两次延迟复查，避免误报“未运行”。
+        stateCheckJob?.cancel()
+        stateCheckJob = viewModelScope.launch {
+            delay(450)
+            refreshCaptureState()
+            if (captureState == CaptureState.STALE) {
+                delay(1300)
+                refreshCaptureState()
+            }
+        }
+    }
+
+    fun refreshCaptureState() {
+        captureState = AccessibilityUtil.captureState(app)
     }
 
     fun housekeeping() {
         ClipRepository.purgeExpired(app)
+        refreshCaptureState()
     }
 
     /** 在界面重新获得焦点时读取当前剪贴板（也包括未开启无障碍时，打开应用补记一条）。 */

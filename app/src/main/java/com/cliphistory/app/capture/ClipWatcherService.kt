@@ -1,11 +1,16 @@
 package com.cliphistory.app.capture
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +22,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 import com.cliphistory.app.BuildConfig
 import com.cliphistory.app.data.ClipRepository
 
@@ -88,6 +94,8 @@ class ClipWatcherService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
     private var probe: ProbeView? = null
+    private var plusOneView: TextView? = null
+    private var plusOneAnimator: ValueAnimator? = null
 
     private data class CaptureHint(
         val trigger: String,
@@ -135,6 +143,7 @@ class ClipWatcherService : AccessibilityService() {
         ClipRepository.init(this)
         ClipboardGuard.init(this)
         registerUnlockReceiver()
+        CaptureDiag.add("服务", "复制检测服务已连接 v${BuildConfig.VERSION_NAME}")
         requestCapture(T_SERVICE_START, source = null, passive = true)
     }
 
@@ -151,6 +160,7 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     private fun cleanup() {
+        if (active) CaptureDiag.add("服务", "复制检测服务已断开")
         active = false
         pumpRun?.let { main.removeCallbacks(it) }
         pumpRun = null
@@ -159,6 +169,7 @@ class ClipWatcherService : AccessibilityService() {
         lastAcceptedHint = null
         workerRunning = false
         removeProbe()
+        removePlusOne()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(unlockReceiver) }
             receiverRegistered = false
@@ -184,6 +195,7 @@ class ClipWatcherService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (BuildConfig.DEBUG) debugEvent(event, pkg)
+        if (pkg != packageName) CaptureDiag.add("事件", eventSummary(event, pkg))
 
         if (pkg == packageName) {
             // 回到本应用时清掉“上一个应用”，离开本应用时就不会把本应用自己写剪贴板的行为当成用户复制。
@@ -304,6 +316,13 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     // ---------------- 事件识别辅助 ----------------
+
+    private fun eventSummary(event: AccessibilityEvent, pkg: String): String {
+        val type = AccessibilityEvent.eventTypeToString(event.eventType).removePrefix("TYPE_")
+        val cls = event.className?.toString()?.substringAfterLast('.') ?: "-"
+        val desc = if (event.contentDescription != null) " desc=1" else ""
+        return "$type pkg=${if (pkg == SYSTEMUI) "systemui" else pkg} cls=$cls text=${event.text.size}$desc"
+    }
 
     private fun debugEvent(event: AccessibilityEvent, pkg: String) {
         if (pkg != SYSTEMUI && pkg != "com.android.chrome") return
@@ -437,6 +456,7 @@ class ClipWatcherService : AccessibilityService() {
             lastExplicitAt = now
             if (isDuplicateExplicitSignal(trigger, now)) {
                 if (BuildConfig.DEBUG) Log.d(TAG, "hint ignore $trigger (duplicate)")
+                CaptureDiag.add("信号", "忽略 $trigger（同一次复制）")
                 return
             }
             // 明确的复制信号优先：丢掉还没执行的补漏信号，避免拖慢当前读取。
@@ -455,6 +475,7 @@ class ClipWatcherService : AccessibilityService() {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "hint enqueue $trigger q=${hintQueue.size} active=${activeHint?.trigger}")
         }
+        CaptureDiag.add("信号", "入队 $trigger src=${source ?: "-"} q=${hintQueue.size}")
         pumpQueue()
     }
 
@@ -513,6 +534,8 @@ class ClipWatcherService : AccessibilityService() {
         val direct = ClipboardAccess.capture(this, hint.source)
         if (direct != ClipboardAccess.Outcome.NOT_READABLE) {
             if (BuildConfig.DEBUG) Log.d(TAG, "capture ${hint.trigger} direct -> $direct")
+            CaptureDiag.add("读取", "${hint.trigger} 直接 -> $direct")
+            if (direct == ClipboardAccess.Outcome.STORED) showPlusOne()
             main.post(onDone)
             return
         }
@@ -565,6 +588,8 @@ class ClipWatcherService : AccessibilityService() {
             if (done) return
             val outcome = ClipboardAccess.capture(this@ClipWatcherService, hint.source)
             if (BuildConfig.DEBUG) Log.d(TAG, "probe ${hint.trigger} $stage -> $outcome")
+            CaptureDiag.add("探针", "${hint.trigger} $stage -> $outcome")
+            if (outcome == ClipboardAccess.Outcome.STORED) showPlusOne()
             when (outcome) {
                 ClipboardAccess.Outcome.NOT_READABLE -> if (last) finish()
                 ClipboardAccess.Outcome.NO_CHANGE -> {
@@ -602,5 +627,107 @@ class ClipWatcherService : AccessibilityService() {
         val view = probe ?: return
         probe = null
         runCatching { wm.removeViewImmediate(view) }
+    }
+
+    // ---------------- 复制成功 "+1" 悬浮动效 ----------------
+
+    /**
+     * 复制检测成功读取到新内容后，在屏幕右侧短暂显示一个 "+1" 悬浮动效。
+     * 使用无障碍服务的 TYPE_ACCESSIBILITY_OVERLAY，不需要额外悬浮窗权限，也不抢焦点、不拦截触摸。
+     */
+    private fun showPlusOne() {
+        if (!active) return
+        val density = resources.displayMetrics.density
+        fun dp(value: Float): Int = (value * density + 0.5f).toInt()
+
+        // 先清空引用再取消旧动画，避免取消回调把窗口移除。
+        val oldAnimator = plusOneAnimator
+        plusOneAnimator = null
+        oldAnimator?.cancel()
+
+        var view = plusOneView
+        if (view == null) {
+            val pill = TextView(this).apply {
+                text = "+1"
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 20f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(24f).toFloat()
+                    setColor(0xF21F5A49.toInt())
+                }
+                elevation = dp(6f).toFloat()
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                x = dp(12f)
+                y = dp(96f)
+                windowAnimations = 0
+            }
+            val added = runCatching { wm.addView(pill, lp) }.isSuccess
+            if (!added) {
+                CaptureDiag.add("动效", "+1 悬浮窗添加失败")
+                return
+            }
+            plusOneView = pill
+            view = pill
+        }
+
+        val target = view
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1200L
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                val alpha = when {
+                    t < 0.15f -> t / 0.15f
+                    t > 0.78f -> (1f - (t - 0.78f) / 0.22f).coerceIn(0f, 1f)
+                    else -> 1f
+                }
+                val out = ((t - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                val enter = (t / 0.15f).coerceIn(0f, 1f)
+                val scale = if (t < 0.15f) 0.75f + 0.33f * enter else 1.08f - 0.08f * out
+                target.alpha = alpha
+                target.translationX = dp(16f) * (1f - enter)
+                target.translationY = dp(10f) - dp(54f) * out
+                target.scaleX = scale
+                target.scaleY = scale
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (plusOneAnimator === animation) {
+                        plusOneAnimator = null
+                        val current = plusOneView
+                        plusOneView = null
+                        if (current != null) runCatching { wm.removeViewImmediate(current) }
+                    }
+                }
+            })
+        }
+        plusOneAnimator = animator
+        animator.start()
+        CaptureDiag.add("动效", "显示 +1")
+    }
+
+    private fun removePlusOne() {
+        val old = plusOneAnimator
+        plusOneAnimator = null
+        old?.cancel()
+        val current = plusOneView
+        plusOneView = null
+        if (current != null) runCatching { wm.removeViewImmediate(current) }
     }
 }

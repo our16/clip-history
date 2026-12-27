@@ -1,1 +1,1 @@
-e69db95754d4b25e3312025e7646b835a6d2de38926dc31700cf2295ae8ed5a8 *ClipHistory-v1.2.1.apk
+340ec40eea4d659cd66fccc31b8bfcad0e2fb3411fd4f160eb3367920da464f1 *ClipHistory-v1.2.2.apk

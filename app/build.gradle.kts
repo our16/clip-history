@@ -15,8 +15,8 @@ plugins {
 }
 
 // 默认版本号；本地验证更新流程时可用 -PappVersionCode=5 -PappVersionName=1.2.2-test 临时覆盖。
-val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 4
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.2.1"
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 5
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.2.2"
 
 android {
     namespace = "com.cliphistory.app"

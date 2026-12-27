@@ -1,5 +1,6 @@
 package com.cliphistory.app.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -63,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,7 +74,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cliphistory.app.BuildConfig
 import com.cliphistory.app.R
 import com.cliphistory.app.capture.AccessibilityUtil
+import com.cliphistory.app.capture.CaptureDiag
+import com.cliphistory.app.capture.CaptureState
 import com.cliphistory.app.capture.ClipboardAccess
+import com.cliphistory.app.capture.DiagEntry
 import com.cliphistory.app.data.ClipEntry
 import com.cliphistory.app.util.AppLabels
 import com.cliphistory.app.util.DayGroups
@@ -88,6 +93,7 @@ fun HistoryApp(vm: ClipViewModel) {
     val clips by vm.clips.collectAsStateWithLifecycle()
     val updateState by vm.updateState.collectAsStateWithLifecycle()
     val updateMessage by vm.updateMessage.collectAsStateWithLifecycle()
+    val diagEntries by CaptureDiag.entries.collectAsStateWithLifecycle()
     val filtered = remember(clips, vm.query) { TextMerge.filterClips(clips, vm.query) }
     val labels = remember { AppLabels(context.applicationContext) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -96,6 +102,7 @@ fun HistoryApp(vm: ClipViewModel) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showClearDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showDiagDialog by remember { mutableStateOf(false) }
     var mergeSheetOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -189,6 +196,10 @@ fun HistoryApp(vm: ClipViewModel) {
                         menuOpen = false
                         vm.checkForUpdates()
                     },
+                    onDiagnostics = {
+                        menuOpen = false
+                        showDiagDialog = true
+                    },
                     onHelp = {
                         menuOpen = false
                         showHelpDialog = true
@@ -224,7 +235,7 @@ fun HistoryApp(vm: ClipViewModel) {
                     )
                 }
                 StatusCard(
-                    enabled = vm.accessibilityEnabled,
+                    state = vm.captureState,
                     count = clips.size,
                     onEnable = { AccessibilityUtil.openAccessibilitySettings(context) },
                     onHelp = { showHelpDialog = true },
@@ -243,7 +254,7 @@ fun HistoryApp(vm: ClipViewModel) {
                 when {
                     clips.isEmpty() && vm.query.isBlank() -> {
                         EmptyHistory(
-                            enabled = vm.accessibilityEnabled,
+                            state = vm.captureState,
                             onEnable = { AccessibilityUtil.openAccessibilitySettings(context) },
                         )
                     }
@@ -325,6 +336,23 @@ fun HistoryApp(vm: ClipViewModel) {
         HelpDialog(onDismiss = { showHelpDialog = false })
     }
 
+    if (showDiagDialog) {
+        DiagDialog(
+            entries = diagEntries,
+            state = vm.captureState,
+            onDismiss = { showDiagDialog = false },
+            onClear = { CaptureDiag.clear() },
+            onCopy = {
+                val header = "剪迹 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) 诊断\n" +
+                    "系统授权=${if (vm.captureState == CaptureState.OFF) "未开启" else "已开启"}，" +
+                    "服务运行=${if (vm.captureState == CaptureState.ON) "是" else "否"}\n"
+                if (vm.copyText(header + CaptureDiag.snapshotText(), merged = true)) {
+                    Toast.makeText(context, "诊断信息已复制到剪贴板，可粘贴发送", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+    }
+
     if (mergeSheetOpen) {
         MergeSheet(
             entries = vm.selectedIds.mapNotNull { id -> clips.firstOrNull { it.id == id } },
@@ -393,6 +421,7 @@ private fun MainTopBar(
     onStartSelection: () -> Unit,
     onClearAll: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onDiagnostics: () -> Unit,
     onHelp: () -> Unit,
 ) {
     TopAppBar(
@@ -428,6 +457,11 @@ private fun MainTopBar(
                         text = { Text("检查更新") },
                         onClick = onCheckUpdate,
                         leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("复制检测诊断") },
+                        onClick = onDiagnostics,
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_shield), contentDescription = null) },
                     )
                     DropdownMenuItem(
                         text = { Text("使用说明") },
@@ -553,12 +587,14 @@ private fun SelectionBottomBar(
 
 @Composable
 private fun StatusCard(
-    enabled: Boolean,
+    state: CaptureState,
     count: Int,
     onEnable: () -> Unit,
     onHelp: () -> Unit,
     onSync: () -> Unit,
 ) {
+    val enabled = state == CaptureState.ON
+    val stale = state == CaptureState.STALE
     val container = if (enabled) {
         MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
     } else {
@@ -578,70 +614,113 @@ private fun StatusCard(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(
-                            if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                            when {
+                                enabled -> MaterialTheme.colorScheme.primary
+                                stale -> MaterialTheme.colorScheme.errorContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(if (enabled) R.drawable.ic_check_circle else R.drawable.ic_shield),
+                        painter = painterResource(
+                            when {
+                                enabled -> R.drawable.ic_check_circle
+                                stale -> R.drawable.ic_info
+                                else -> R.drawable.ic_shield
+                            }
+                        ),
                         contentDescription = null,
-                        tint = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            enabled -> MaterialTheme.colorScheme.onPrimary
+                            stale -> MaterialTheme.colorScheme.onErrorContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(22.dp),
                     )
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (enabled) "复制检测已开启" else "开启复制检测",
+                        text = when {
+                            enabled -> "复制检测已开启"
+                            stale -> "复制检测未运行"
+                            else -> "开启复制检测"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (enabled) {
-                            "在任意应用复制文字，会自动记录到这里"
-                        } else {
-                            "只差一步：允许无障碍服务识别复制动作"
+                        text = when {
+                            enabled -> "在任意应用复制文字，会自动记录到这里"
+                            stale -> "系统里已授权，但检测服务没有连上"
+                            else -> "只差一步：允许无障碍服务识别复制动作"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            if (!enabled) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Android 10 起，普通应用不能在后台读取剪贴板。剪迹在检测到复制动作时，用一个 1 像素的透明窗口短暂取得焦点来读取内容；不读取屏幕上的其他信息，剪贴板内容不会上传。",
-                    style = MaterialTheme.typography.bodySmall,
-                    lineHeight = 19.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = onEnable,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    ) { Text("去开启") }
-                    Spacer(Modifier.width(6.dp))
-                    TextButton(onClick = onHelp) { Text("如何开启？") }
+            when {
+                enabled -> {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "记录仅存本机 · 保留 3 天 · 已记录 $count 条",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onSync,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("同步", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
-            } else {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+                stale -> {
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "记录仅存本机 · 保留 3 天 · 已记录 $count 条",
+                        text = "Android 可能在强行停止应用、从最近任务划掉、覆盖安装更新或系统清理后台后停用无障碍服务。" +
+                            "请点“重新开启”，在系统设置里把「剪迹 · 复制检测」关闭再打开，并允许剪迹后台运行 / 自启动。",
                         style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 19.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
                     )
-                    TextButton(
-                        onClick = onSync,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("同步", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = onEnable,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        ) { Text("重新开启") }
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(onClick = onHelp) { Text("如何保持开启？") }
+                    }
+                }
+
+                else -> {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Android 10 起，普通应用不能在后台读取剪贴板。剪迹在检测到复制动作时，用一个 1 像素的透明窗口短暂取得焦点来读取内容；不读取屏幕上的其他信息，剪贴板内容不会上传。",
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = onEnable,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        ) { Text("去开启") }
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(onClick = onHelp) { Text("如何开启？") }
                     }
                 }
             }
@@ -876,7 +955,9 @@ private fun FooterNote() {
 }
 
 @Composable
-private fun EmptyHistory(enabled: Boolean, onEnable: () -> Unit) {
+private fun EmptyHistory(state: CaptureState, onEnable: () -> Unit) {
+    val enabled = state == CaptureState.ON
+    val stale = state == CaptureState.STALE
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -906,10 +987,10 @@ private fun EmptyHistory(enabled: Boolean, onEnable: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = if (enabled) {
-                    "复制检测已经开启。去任意应用里复制一段文字，它会自动出现在这里。"
-                } else {
-                    "开启复制检测后，在任意应用里复制文字，会自动出现在这里。记录只在本机保留 3 天。"
+                text = when {
+                    enabled -> "复制检测已经开启。去任意应用里复制一段文字，它会自动出现在这里。"
+                    stale -> "系统里已授权，但检测服务没有连上。请重新开启无障碍服务，否则只能靠打开剪迹补记当前剪贴板。"
+                    else -> "开启复制检测后，在任意应用里复制文字，会自动出现在这里。记录只在本机保留 3 天。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -922,7 +1003,7 @@ private fun EmptyHistory(enabled: Boolean, onEnable: () -> Unit) {
                     onClick = onEnable,
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                ) { Text("去开启复制检测") }
+                ) { Text(if (stale) "重新开启复制检测" else "去开启复制检测") }
             }
         }
     }
@@ -956,6 +1037,87 @@ private fun EmptySearch(query: String, onClear: () -> Unit) {
 }
 
 @Composable
+private fun DiagDialog(
+    entries: List<DiagEntry>,
+    state: CaptureState,
+    onDismiss: () -> Unit,
+    onClear: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val authText = if (state == CaptureState.OFF) "未开启" else "已开启"
+    val serviceText = if (state == CaptureState.ON) "运行中" else "未运行"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("复制检测诊断", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column {
+                Text(
+                    text = "系统授权：$authText · 服务状态：$serviceText",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "只记录事件类型、包名、触发信号和读取结果，不包含剪贴板正文。请在目标应用里复现复制后立即回来查看，并把“复制诊断”的内容发给开发者定位。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 17.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(8.dp),
+                    ) {
+                        if (entries.isEmpty()) {
+                            Text(
+                                text = "暂无记录",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            entries.asReversed().take(120).forEach { entry ->
+                                Text(
+                                    text = "${entry.time} [${entry.tag}] ${entry.message}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        lineHeight = 14.sp,
+                                    ),
+                                    color = when (entry.tag) {
+                                        "信号" -> MaterialTheme.colorScheme.primary
+                                        "服务" -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.padding(vertical = 1.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onClear) { Text("清空") }
+                TextButton(onClick = onCopy) { Text("复制诊断") }
+            }
+        },
+    )
+}
+
+@Composable
 private fun HelpDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -976,7 +1138,8 @@ private fun HelpDialog(onDismiss: () -> Unit) {
                     title = "2. 它怎样记录复制内容",
                     body = "从 Android 10 开始，后台应用不能直接读取剪贴板。剪迹用无障碍服务识别复制动作" +
                         "（点了复制按钮、出现系统剪贴板预览、「已复制」提示、选区消失等），然后弹出一个 1×1 像素的透明窗口，" +
-                        "在它获得焦点的一瞬间读取剪贴板，随后立即移除。\n" +
+                        "在它获得焦点的一瞬间读取剪贴板，随后立即移除。读取成功时会在屏幕右侧短暂显示 “+1” 悬浮动效" +
+                        "（由无障碍服务绘制，不申请悬浮窗权限，不抢焦点、不拦截触摸）。\n" +
                         "服务不会保存屏幕上的其他文字，不记录按键，也不会上传任何数据。",
                 )
                 HelpSection(
@@ -994,7 +1157,7 @@ private fun HelpDialog(onDismiss: () -> Unit) {
                 HelpSection(
                     title = "5. 检查更新",
                     body = "右上角菜单 → 检查更新；另外每次安装/打开后最多每 24 小时自动检查一次，没有更新或断网时不会打扰。\n" +
-                        "更新索引 index.json 与安装包托管在 GitHub，并依次尝试 ghfast、gh-proxy、jsDelivr 等国内加速镜像。" +
+                        "更新索引 index.json 与安装包托管在 GitHub；应用会查询 gh-proxy、ghfast、jsDelivr 三个国内加速镜像并取版本号最高的索引。" +
                         "下载完成后校验 SHA-256、包名与版本号，再调起系统安装器；首次安装更新需允许“安装未知应用”。\n" +
                         "更新检查只发送普通 HTTP 请求，不携带剪贴板历史或设备标识。",
                 )
@@ -1006,6 +1169,14 @@ private fun HelpDialog(onDismiss: () -> Unit) {
                         "· 如果后台记录偶尔中断：请允许剪迹自启动、关闭电池优化，并确认无障碍服务仍处于开启状态。\n" +
                         "· 没有开启复制检测时，打开剪迹也会读取一次当前剪贴板，补记刚刚复制的内容。\n" +
                         "· 连续快速点击复制时，每次点击都会单独读取；但如果两次点击间隔短于约 0.1 秒，仍可能因系统剪贴板已被覆盖而只保留较新的内容。",
+                )
+                HelpSection(
+                    title = "7. 为什么退出后又要重新授权？",
+                    body = "Android 不允许应用自己开启或重新开启无障碍服务，必须由用户在系统设置里手动确认。以下情况系统会停用剪迹的复制检测：" +
+                        "在系统设置里“强行停止”剪迹、部分手机从最近任务划掉剪迹、覆盖安装或应用内更新、系统清理后台。\n" +
+                        "保持开启的建议：系统设置 → 应用 → 剪迹 → 电池 → 选择“无限制”；在最近任务里锁定剪迹；" +
+                        "小米 / OPPO / vivo / 荣耀等手机请在系统管家中允许剪迹自启动和后台运行；更新安装后重新打开一次「剪迹 · 复制检测」开关。\n" +
+                        "只是按返回键或切到桌面通常不会关闭服务；剪迹顶部会显示服务是否真正在运行，若显示“复制检测未运行”请按上面步骤重新开启。",
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(

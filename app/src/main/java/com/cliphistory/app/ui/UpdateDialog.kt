@@ -116,7 +116,8 @@ fun UpdateDialog(
                     UpdatePhase.READY -> {
                         Text(
                             text = "新版本已下载并通过校验。点击“安装”后请在系统安装界面确认。\n" +
-                                "如果系统提示不允许安装未知应用，请按引导开启“允许来自此来源的应用”，返回后再点“安装”。",
+                                "如果系统提示不允许安装未知应用，请按引导开启“允许来自此来源的应用”，返回后再点“安装”。\n" +
+                                "安装完成后，Android 可能会关闭无障碍服务；请重新打开剪迹，在设置里重新开启一次「剪迹 · 复制检测」。",
                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                         )
                     }
