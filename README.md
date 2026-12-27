@@ -59,11 +59,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 |---|---|
 | ![按天分组-今天与昨天](docs/screenshots/07-day-groups.png) | ![按天分组-具体日期](docs/screenshots/08-day-groups-bottom.png) |
 
-内置更新（截图为调试构建配合本地 mock 索引验证完整流程；release 包使用 GitHub 索引与国内加速镜像）：
+内置更新（release v1.2.0 通过生产索引与国内镜像在线升级到 v1.2.1 的实测截图）：
 
-| 发现新版本 | 下载并通过校验，等待安装 |
-|---|---|
-| ![发现新版本](docs/screenshots/09-update-dialog.png) | ![准备安装](docs/screenshots/10-update-ready.png) |
+| 发现新版本 v1.2.1 | 从 gh-proxy 镜像下载 | 下载并通过校验，等待安装 |
+|---|---|---|
+| ![发现新版本](docs/screenshots/09-update-dialog.png) | ![下载进度](docs/screenshots/10-update-progress.png) | ![准备安装](docs/screenshots/11-update-ready.png) |
 
 ## 需求对照
 
@@ -176,6 +176,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - 主机侧验证镜像：`gh-proxy.com`（首选）、`ghfast.top`、`cdn.jsdelivr.net`、`ghproxy.net` 均可访问索引/APK；实测当天 gh-proxy/jsDelivr 一度返回旧缓存的 `index.json`，ghfast 返回新索引；因此应用改为取三个镜像中 `versionCode` 最高者，避免被单个 CDN 缓存误导（APK Range 请求返回 206）；当前网络直连 `raw.githubusercontent.com` 超时，因此放在镜像全部失败后的兜底，`github.com` 直链放在 APK 地址最后兜底。
   - 调试构建 v1.2.0（versionCode 3）配合本地 mock 索引（versionCode 4 / `1.2.1-test`）：首次启动自动检查并弹出“发现新版本”对话框；点“立即更新”显示进度，下载完成后 SHA-256、大小、包名、versionCode 校验通过并进入“准备安装”；点“安装”调起系统安装器（首次需要“安装未知应用”权限），确认 “Update” 后系统提示 “App installed.”，`dumpsys package` 显示 versionCode 4 / versionName `1.2.1-test`。
   - 本地 mock 使用 `adb reverse tcp:8765 tcp:8765` 经 `127.0.0.1` 下载；模拟器用户态网络直连 `10.0.2.2` 传输 8.9MB HTTP 时被提前截断，下载器正确报错并保留“重试”，生产环境使用 HTTPS 镜像。
+  - 生产环境真实升级（v1.2.1）：在模拟器安装 release v1.2.0（versionCode 3）→ 启动后自动读取生产镜像索引（gh-proxy / jsDelivr 返回 versionCode 4）→ 弹出“发现新版本 v1.2.1”并显示更新说明与 6.28 MB 大小 → 点“立即更新”经 gh-proxy 镜像下载（进度 0%→30%→完成）→ SHA-256、大小、包名、versionCode 校验通过进入“准备安装” → 点“安装”调起系统安装器并确认 Update → 系统提示安装成功，`dumpsys package` 显示 versionCode 4 / versionName `1.2.1`。
 - 列表功能：多关键词搜索、长按进入多选、全选/取消全选、删除选中、清空全部、帮助弹窗、深色主题均正常。
 - 按天分组（v1.1.0）：
   - 模拟器时区为 GMT，注入跨 4 天的 7 条记录（其中 1 条为 80 小时前）：启动后 80 小时前的记录被清除，剩余 6 条显示为“今天 1 条 / 昨天 2 条 / 12月25日 周五 1 条 / 12月24日 周四 2 条”；卡片时间为 `HH:mm`，每张卡片仍显示来源与剩余保留时间。
@@ -188,7 +189,7 @@ MainActivity → HistoryApp (Compose) ─┘  3 天过期清理、搜索、按�
   - 单条点击复制同样不新增记录。
 - 未开启无障碍时打开应用：直接读取当前剪贴板，补记在 Chrome 中复制的内容。
 - 3 天保留：修改 SQLite 注入 4 天前、3 天零 5 分钟前的记录，重新打开后自动删除；71 小时前的记录保留并显示“剩 59 分钟”。
-- Release 包（签名版 v1.2.0）：验证生产索引检查返回“已是最新版本（v1.2.0）”；后台采集、连续点击、按天分组、多选合并、切换应用不回录等流程均通过；`logcat -s ClipHistory:D` 无输出。v1.1.0 的 release 包在上一轮已验证卸载重装、升级安装与分组显示。
+- Release 包（签名版 v1.2.1）：由内置更新从生产 release v1.2.0 实际覆盖升级到 v1.2.1（同一签名、数据保留）；生产索引返回 versionCode 4；剪贴板采集、连续点击、按天分组、多选合并、切换应用不回录等流程在 v1.2.0/v1.2.1 上均通过；`logcat -s ClipHistory:D` 无输出。
 - APK 检查：`apksigner verify` 通过（APK Signature Scheme v2）；`aapt2 dump permissions` 仅包含 `INTERNET`、`REQUEST_INSTALL_PACKAGES` 与 AndroidX 签名级权限。
 
 未在实体手机和厂商定制系统上逐一验证；Android 10–14 的兼容路径已按官方行为与公开项目实现（复制提示、选区消失、应用切换补读），但仅在 API 35 上做了本轮真机级测试。
