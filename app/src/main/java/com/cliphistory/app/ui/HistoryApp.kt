@@ -1058,7 +1058,7 @@ private fun DiagDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "只记录事件类型、包名、触发信号和读取结果，不包含剪贴板正文。请在目标应用里复现复制后立即回来查看，并把“复制诊断”的内容发给开发者定位。",
+                    text = "只记录事件类型、包名、触发信号和读取结果，不包含剪贴板正文；点击/提示类事件会附带至多 30 字的按钮或提示文案。请在目标应用里复现复制后立即回来查看，并把“复制诊断”的内容发给开发者定位。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 17.sp,

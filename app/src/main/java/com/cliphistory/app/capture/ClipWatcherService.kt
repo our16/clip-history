@@ -73,6 +73,7 @@ class ClipWatcherService : AccessibilityService() {
         private const val T_APP_SWITCH = "APP_SWITCH"
         private const val T_UNLOCK = "UNLOCK"
         private const val T_SERVICE_START = "SERVICE_START"
+        private const val T_SYSTEM_OVERLAY = "SYSTEM_OVERLAY"
 
         private val COPY_CJK = listOf("复制", "拷贝", "剪切", "複製", "拷貝", "剪下", "コピー", "복사")
         private val COPY_LATIN = listOf(
@@ -116,6 +117,10 @@ class ClipWatcherService : AccessibilityService() {
     private var lastPassiveAt = 0L
     private var lastExplicitAt = 0L
     private var lastLongClickAt = 0L
+
+    /** 最近一次普通应用内的点击（用于识别不标准的剪贴板预览浮层/系统“已复制”Toast）。 */
+    private var lastAppClickAt = 0L
+    private var lastAppClickPkg: String? = null
 
     /** 最近一个前台用户应用（不含系统界面、输入法和本应用）。 */
     private var currentApp: String? = null
@@ -220,6 +225,10 @@ class ClipWatcherService : AccessibilityService() {
     private fun onViewClicked(event: AccessibilityEvent, pkg: String, now: Long) {
         val label = clickLabel(event)
         val source = if (pkg == SYSTEMUI) currentApp else pkg
+        if (pkg != SYSTEMUI && pkg != "android" && !isInputMethod(pkg)) {
+            lastAppClickAt = now
+            lastAppClickPkg = pkg
+        }
         when {
             isCopyLabel(label) -> {
                 lastLongClickAt = 0L
@@ -244,9 +253,19 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     private fun onCopiedMessage(event: AccessibilityEvent, pkg: String) {
+        val now = SystemClock.uptimeMillis()
         val text = event.text.joinToString(" ") + " " + (event.contentDescription?.toString() ?: "")
         if (looksLikeCopiedMessage(text)) {
             requestCapture(T_COPIED_TOAST, source = if (pkg == SYSTEMUI) currentApp else pkg)
+            return
+        }
+        // 荣耀 MagicOS / 部分系统复制后的提示是 pkg=android 的 Toast，文字不一定包含“已复制”；
+        // 只要它紧跟普通应用内的一次点击（≤1.5 秒），就作为一次复制候选去读取剪贴板。
+        val cls = event.className?.toString().orEmpty()
+        val systemToast = (pkg == "android" || pkg == SYSTEMUI) &&
+            (cls.contains("Toast", ignoreCase = true) || cls.contains("Notification", ignoreCase = true))
+        if (systemToast && now - lastAppClickAt in 0L..1500L) {
+            requestCapture(T_COPIED_TOAST, source = lastAppClickPkg ?: currentApp)
         }
     }
 
@@ -258,9 +277,14 @@ class ClipWatcherService : AccessibilityService() {
     }
 
     private fun onWindowStateChanged(event: AccessibilityEvent, pkg: String) {
-        if (pkg == SYSTEMUI) {
-            if (isClipboardPreview(event)) {
+        val now = SystemClock.uptimeMillis()
+        if (pkg == SYSTEMUI || pkg == "android") {
+            if (pkg == SYSTEMUI && isClipboardPreview(event)) {
                 requestCapture(T_SYSTEM_PREVIEW, source = currentApp)
+            } else if (isOverlayAfterAppClick(event, now)) {
+                // MagicOS 等系统的剪贴板预览浮层不是 FrameLayout + 内容文字，只表现为 systemui/android 的小窗口；
+                // 只要它紧跟普通应用内的一次点击（≤900ms），就当作可能的复制浮层去读取。
+                requestCapture(T_SYSTEM_OVERLAY, source = lastAppClickPkg ?: currentApp)
             }
             return
         }
@@ -321,7 +345,20 @@ class ClipWatcherService : AccessibilityService() {
         val type = AccessibilityEvent.eventTypeToString(event.eventType).removePrefix("TYPE_")
         val cls = event.className?.toString()?.substringAfterLast('.') ?: "-"
         val desc = if (event.contentDescription != null) " desc=1" else ""
-        return "$type pkg=${if (pkg == SYSTEMUI) "systemui" else pkg} cls=$cls text=${event.text.size}$desc"
+        val base = "$type pkg=${if (pkg == SYSTEMUI) "systemui" else pkg} cls=$cls text=${event.text.size}$desc"
+        // 只对点击/通知/播报事件附带少量界面文字（≤30 字），用于排查复制按钮或“已复制”提示的文案；
+        // 绝不记录 WINDOW_STATE_CHANGED 的文字（可能是剪贴板预览里的正文）。
+        val raw = when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED,
+            AccessibilityEvent.TYPE_ANNOUNCEMENT,
+            -> (event.text.joinToString(" ") + " " + (event.contentDescription?.toString() ?: ""))
+                .trim()
+                .replace(Regex("\\s+"), " ")
+                .take(30)
+            else -> ""
+        }
+        return if (raw.isEmpty()) base else "$base raw=\"$raw\""
     }
 
     private fun debugEvent(event: AccessibilityEvent, pkg: String) {
@@ -390,6 +427,15 @@ class ClipWatcherService : AccessibilityService() {
         return false
     }
 
+    private fun isOverlayAfterAppClick(event: AccessibilityEvent, now: Long): Boolean {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
+        if (now - lastAppClickAt !in 0L..900L) return false
+        val cls = event.className?.toString()?.substringAfterLast('.') ?: return false
+        if (cls != "FrameLayout" && cls != "RelativeLayout" && cls != "LinearLayout") return false
+        val parts = event.text.size + if (event.contentDescription != null) 1 else 0
+        return parts <= 2
+    }
+
     private fun clipboardWindowShowing(): Boolean = runCatching {
         windows.any { it.title?.toString()?.contains("clipboard", ignoreCase = true) == true }
     }.getOrDefault(false)
@@ -411,7 +457,7 @@ class ClipWatcherService : AccessibilityService() {
     private fun isStrong(trigger: String): Boolean = trigger == T_CLICK_COPY
 
     private fun isWeak(trigger: String): Boolean =
-        trigger == T_RECENT_TAP || trigger == T_SELECTION_END || trigger == T_LONG_CLICK
+        trigger == T_RECENT_TAP || trigger == T_SELECTION_END || trigger == T_LONG_CLICK || trigger == T_SYSTEM_OVERLAY
 
     private fun isSupplementary(trigger: String): Boolean =
         trigger == T_SYSTEM_PREVIEW || trigger == T_COPIED_TOAST
@@ -423,6 +469,7 @@ class ClipWatcherService : AccessibilityService() {
         T_COPIED_TOAST -> 0L
         T_SELECTION_END -> 10L
         T_RECENT_TAP -> 0L
+        T_SYSTEM_OVERLAY -> 0L
         T_LONG_CLICK -> 20L
         T_APP_SWITCH -> 450L
         T_UNLOCK -> 550L

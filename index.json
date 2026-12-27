@@ -2,26 +2,26 @@
   "schema": 1,
   "updatedAt": "2026-12-27",
   "latest": {
-    "versionCode": 5,
-    "versionName": "1.2.2",
+    "versionCode": 6,
+    "versionName": "1.2.3",
     "minSdk": 26,
     "publishedAt": "2026-12-27",
     "notes": [
-      "新增复制成功“+1”悬浮动效：无障碍悬浮层显示，不抢焦点、不拦截触摸，不需要额外悬浮窗权限",
-      "修复授权状态误判：顶部会校验无障碍服务是否真正在运行，异常时提示“复制检测未运行”并可重新开启",
-      "新增“复制检测诊断”：只记录事件类型、包名、触发信号与读取结果（不含剪贴板正文），可一键复制反馈",
-      "帮助与更新提示补充退出/覆盖安装后需要重新授权的原因、保活建议与机型设置指引",
-      "无障碍服务声明 stopWithTask=false，降低被最近任务清理停用的概率"
+      "根据荣耀 MagicOS + 微信小程序真机诊断日志修复漏记：复制后系统预览可能是 systemui/android 的 RelativeLayout/FrameLayout 空窗口，提示也可能是 pkg=android 的系统 Toast",
+      "新增 SYSTEM_OVERLAY：应用内点击后 900ms 内出现的 systemui/android 小窗按复制预览候选处理并等待剪贴板更新",
+      "新增系统 Toast 候选：应用内点击后 1.5s 内出现的系统 Toast 会触发一次剪贴板读取",
+      "诊断记录对点击/通知/播报附带至多 30 字界面文案（不记录剪贴板正文与窗口正文），便于继续定位不标准的复制路径",
+      "保留 +1 悬浮动效、授权状态真实检测、复制检测诊断、内置更新与微信/WebView 连续复制加固"
     ],
     "apk": {
-      "name": "ClipHistory-v1.2.2.apk",
+      "name": "ClipHistory-v1.2.3.apk",
       "size": 6604260,
-      "sha256": "340ec40eea4d659cd66fccc31b8bfcad0e2fb3411fd4f160eb3367920da464f1",
+      "sha256": "edd6702b0a6306b0bf630b20a673cce510935326af8bf99fc36610bbf51e2407",
       "urls": [
-        "https://gh-proxy.com/https://github.com/our16/clip-history/releases/download/v1.2.2/ClipHistory-v1.2.2.apk",
-        "https://ghfast.top/https://github.com/our16/clip-history/releases/download/v1.2.2/ClipHistory-v1.2.2.apk",
-        "https://ghproxy.net/https://github.com/our16/clip-history/releases/download/v1.2.2/ClipHistory-v1.2.2.apk",
-        "https://github.com/our16/clip-history/releases/download/v1.2.2/ClipHistory-v1.2.2.apk"
+        "https://gh-proxy.com/https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk",
+        "https://ghfast.top/https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk",
+        "https://ghproxy.net/https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk",
+        "https://github.com/our16/clip-history/releases/download/v1.2.3/ClipHistory-v1.2.3.apk"
       ]
     }
   }
