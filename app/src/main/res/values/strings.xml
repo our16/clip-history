@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">剪迹</string>
+    <string name="accessibility_label">剪迹 · 复制检测</string>
+    <string name="accessibility_description">剪迹使用无障碍服务来识别你在其他应用中复制文字的动作：收到复制信号后，短暂地将焦点切到一个 1 像素的透明窗口以读取剪贴板，把文字保存在本机 3 天。服务不会收集界面上的其他内容，不会上传任何数据，应用也没有联网权限。</string>
+</resources>
